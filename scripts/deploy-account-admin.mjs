@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 const cli = '.tools/cloudflare-cli/node_modules/wrangler/bin/wrangler.js';
 const config = ['--config', 'workers/account-admin/wrangler.jsonc'];
 const keyFile = resolve('.tools/account-admin/service-account.json');
+const metadataFile = resolve('.tools/account-admin/key-metadata.json');
 let stage = 'Cloudflare account check';
 let gateway = '';
 function run(args, input) {
@@ -18,17 +19,25 @@ try {
   const identity = JSON.parse(run([cli, 'whoami', '--json']));
   if (!Array.isArray(identity.accounts) || identity.accounts.length === 0) throw Error('Sign in to Cloudflare with wrangler login first.');
   stage = 'Firebase credential provisioning';
-  if (!existsSync(keyFile)) run(['scripts/prepare-account-admin.mjs', '--account', 'ahmar400174@gmail.com', '--apply']);
-  const credential = JSON.parse(readFileSync(keyFile, 'utf8'));
-  if (credential.project_id !== 'cadence-53781' || !credential.private_key) throw Error('Unexpected private credential.');
+  let credential = existsSync(keyFile) ? JSON.parse(readFileSync(keyFile, 'utf8')) : null;
+  const repairSecret = process.argv.includes('--repair-secret');
+  // After initial setup, preserve the encrypted Cloudflare secret during code
+  // deploys. Create a replacement Firebase key only when explicitly repairing it.
+  if (!credential && (!existsSync(metadataFile) || repairSecret)) {
+    run(['scripts/prepare-account-admin.mjs', '--account', 'ahmar400174@gmail.com', '--apply']);
+    credential = JSON.parse(readFileSync(keyFile, 'utf8'));
+  }
+  if (credential && (credential.project_id !== 'cadence-53781' || !credential.private_key)) throw Error('Unexpected private credential.');
   stage = 'Worker deployment';
   const output = run([cli, 'deploy', ...config]);
   gateway = output.match(/https:\/\/cadence-account-admin\.[a-z0-9-]+\.workers\.dev/i)?.[0] || '';
   if (!gateway) throw Error('The deployment did not return its gateway URL.');
   writeFileSync('.tools/account-admin/gateway-url.txt', gateway + '\n');
   // Pass the secret over stdin; never place it in a command argument or print it.
-  stage = 'Cloudflare encrypted-secret upload';
-  run([cli, 'secret', 'put', 'FIREBASE_AUTH_SERVICE_ACCOUNT', ...config], JSON.stringify(credential));
+  if (credential) {
+    stage = 'Cloudflare encrypted-secret upload';
+    run([cli, 'secret', 'put', 'FIREBASE_AUTH_SERVICE_ACCOUNT', ...config], JSON.stringify(credential));
+  }
   stage = 'Worker health check';
   let response;
   try { response = await fetch(gateway + '/health', { signal: AbortSignal.timeout(10000) }); }
@@ -36,9 +45,10 @@ try {
   const health = await response.json();
   if (!health.ok || !health.configured) throw Error('The gateway is not ready.');
   writeFileSync('src/firebase/account-admin-config.ts', '// Public gateway URL. Credentials remain in the Worker secret.\nexport const accountAdminUrl = ' + JSON.stringify(gateway) + ';\n');
-  writeFileSync('.tools/account-admin/key-metadata.json', JSON.stringify({ serviceAccount: credential.client_email, keyId: credential.private_key_id, gateway }) + '\n');
-  unlinkSync(keyFile);
-  console.log(JSON.stringify({ gateway, configured: true, privateKeyUploadedAsSecret: true, localPrivateKeyRemoved: true, next: 'npm run build:firebase, then deploy Firebase Hosting' }));
+  const priorMetadata = credential ? {} : JSON.parse(readFileSync(metadataFile, 'utf8'));
+  writeFileSync(metadataFile, JSON.stringify({ ...priorMetadata, ...(credential ? { serviceAccount: credential.client_email, keyId: credential.private_key_id } : {}), gateway }) + '\n');
+  if (credential) unlinkSync(keyFile);
+  console.log(JSON.stringify({ gateway, configured: true, secret: credential ? 'uploaded' : 'preserved', localPrivateKeyRemoved: credential ? true : !existsSync(keyFile), next: 'npm run build:firebase, then deploy Firebase Hosting' }));
 } catch (error) {
   console.error(`${stage}: ${error.message || 'Password gateway deployment failed.'}`);
   process.exitCode = 1;
