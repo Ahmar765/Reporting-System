@@ -51,3 +51,21 @@ The company database has no default account or demonstration performance data. C
 - All 42 native unit/API/domain tests passed, including a regression that seeds legacy administrator reminders and verifies inbox visibility, unread counts, and continued employee reminders. TypeScript and targeted ESLint checks passed.
 - The real Firebase SDK/emulator integration passed with seeded legacy admin notifications. It verifies no new admin reminders are created, the five existing test records are preserved, only the unrelated review notification remains visible, and employee reminders continue to work.
 
+
+
+# Readability and recovery account visibility ? 2026-10-16
+
+- Increased the platform type scale, including navigation, forms, tables, helper text, notifications, and chart labels. Removed the Target achievement overview card and reflowed the remaining three metrics.
+- Excluded the designated recovery administrator from bootstrap member lists, selectors, analytics counts, and exported summaries while retaining its profile, independent Firebase login, permissions, and original audit records. Displayed recovery attribution uses a generic label.
+- All 52 application tests passed, plus lint and the Firebase production TypeScript/build checks. The real Auth/Firestore emulator workflow passed with new migration-schema and hidden-account assertions, independent password-change recovery login, and export exclusion checks.
+- A fresh production browser session opened without the previously reported employee_edit_open error. The current database migrations contain both employee edit columns and the deleted_at column; an older open tab showed stale workspace data. No production report content or credentials were changed for this investigation.
+- Live browser checks confirmed three overview cards, 16px body text, 15px navigation text, no recovery account in employee selectors or Team members, and no page overflow at 320, 768, 1024, and 1440px.
+
+# Password management and final readability pass — 2026-10-16
+
+- Increased main content text to 18px and form labels to 16px while keeping sidebar navigation at the approved 15px size. Responsive checks at 320, 768, 1024, and 1440px found no horizontal overflow.
+- Added the top-level Passwords page for own-password updates and admin-set employee passwords. The employee form requires the administrator's current password; neither password is saved in browser state beyond the form or recorded in audit data. The gateway code rejects inactive accounts and non-employee targets, verifies Firebase tokens and recent authentication, and audits the requested change before updating Firebase Auth.
+- Six isolated Worker gateway tests pass; API regression tests cover current-password verification, refusal to reset other administrators, successful employee update, and new-password login. Wrangler's production Worker dry-run succeeds. The Firebase SDK emulator integration passed with employee-edit and deleted-profile schema assertions.
+- The free Cloudflare Worker is live at `https://cadence-account-admin.bd-reporting-system.workers.dev`. Its `/health` endpoint reports `ok` and `configured`; the production-origin CORS preflight returns 204 and an unauthenticated password-change request returns 401. The private service-account key is stored in Cloudflare's encrypted Worker secret and removed from the workspace. Firebase billing remains disabled.
+- The Firebase build with the public gateway URL was deployed to `https://cadence-53781.web.app`. Live verification passed: homepage 200, matching source fingerprint, calculation WASM 200, anonymous Firestore access 403, and Worker health 200.
+- Live UI verification confirmed the Passwords page contains own-password and admin employee-password forms; the employee selector contains only Ahmar, Hamza, and Tahmina. The recovery admin name and email do not appear in page text or employee choices. Computed live font sizes are 18px main text, 18px password inputs, and 15px sidebar navigation. Actual account credentials were not changed during verification.

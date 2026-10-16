@@ -1,3 +1,4 @@
+import { displayAuditDetails } from '../shared/account-visibility';
 import { FileDownload } from './FileDownload';
 import { useEffect, useRef, useState } from 'react';
 import { Plus, Trash2, Save, Send, ArrowLeft, ExternalLink, Paperclip, X } from 'lucide-react';
@@ -274,7 +275,7 @@ export default function ReportEditor({
                 [key]: e.target.value
               })} /></Field>)}</div></section>
  </fieldset>{!locked && <div className="form-actions sticky-actions"><span>{saving ? 'Saving…' : report.employee_edit_open === 1 ? 'Resubmitting uses your only edit and locks this report.' : 'Save your draft or submit for review.'}</span><button disabled={saving} type="button" className="secondary" onClick={() => void save(false)}><Save size={16} />{report.employee_edit_open === 1 ? 'Save changes' : 'Save draft'}</button><button disabled={saving} className="primary"><Send size={16} />{report.employee_edit_open === 1 ? 'Resubmit and lock' : 'Submit report'}</button></div>}</form>
- {report.feedback?.length > 0 && <section className="panel"><h2>Manager feedback</h2>{report.feedback.map((f: Row) => <blockquote key={f.id}><p>{f.comment}</p><p>{f.improvement_plan}</p><small>{f.actor} · {timestamp(f.created_at, data.user.timezone)}</small></blockquote>)}</section>}
+ {report.feedback?.length > 0 && <section className="panel"><h2>Manager feedback</h2>{report.feedback.map((f: Row) => <blockquote key={f.id}><p>{f.comment}</p><p>{f.improvement_plan}</p><small>{displayAuditDetails(f.actor)} · {timestamp(f.created_at, data.user.timezone)}</small></blockquote>)}</section>}
  {data.user.access === 'admin' && report.id && report.status !== 'draft' && <form className="panel" onSubmit={async e => {
       e.preventDefault();
       try {

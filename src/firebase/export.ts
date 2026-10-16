@@ -5,6 +5,7 @@ import { registerReportingRoutes } from './routes';
 import { writeWorkbook } from './xlsx';
 import { all } from './database';
 import type { Row } from '../../shared/query';
+import { displayAuditDetails } from '../../shared/account-visibility';
 const safeCell = (v: unknown) => /^[\s\u0000-\u001f]*[=+\-@]/.test(String(v ?? '')) ? "'" + String(v ?? '') : String(v ?? '');
 export async function exportReport(path: string): Promise<Blob> {
   const loaded = await loadWorkspace();
@@ -50,7 +51,7 @@ export async function exportReport(path: string): Promise<Blob> {
         for (const a of s.activities.filter((a: Row) => a.report_id === r.id)) line(`${a.category} - ${a.title}`, `${a.actual} ${a.unit}; ${a.outcome}; ${a.description}; ${a.notes}`);
         for (const key of ['achievements', 'blockers', 'missed_reason', 'lessons', 'suggestions', 'next_plan', 'assistance']) if (r[key]) line(key.replaceAll('_', ' '), r[key]);
       }
-      for (const f of s.feedback) line('Manager feedback - ' + f.actor, `${f.comment}\nImprovement plan: ${f.improvement_plan}`);
+      for (const f of s.feedback) line('Manager feedback - ' + displayAuditDetails(f.actor), `${f.comment}\nImprovement plan: ${f.improvement_plan}`);
       if (s.reflection) line('Employee reflection', `${s.reflection.self_assessment}\nNext period: ${s.reflection.next_plan}`);
     }
     for (let page = 1; page <= pdf.getNumberOfPages(); page++) { pdf.setPage(page); pdf.setFontSize(8); pdf.text(`Confidential - Cadence - ${page} / ${pdf.getNumberOfPages()}`, 18, 287); }

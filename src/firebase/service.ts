@@ -11,6 +11,7 @@ import { notificationsFor, readNotifications } from './notifications';
 import { uploadFile, removeFile, loadParsedRows } from './files';
 import { profile } from '../../server/validation';
 import type { Row } from '../../shared/query';
+import { resetEmployeePassword } from './account-admin';
 
 function friendly(error: unknown): Error {
   if (error instanceof ZodError) return Error(error.issues.map(i => `${i.path.join('.') || 'Input'}: ${i.message}`).join('; '));
@@ -83,10 +84,13 @@ export async function firebaseApi(path: string, body?: any, method = body === un
       }
       if (/^\/users\/\d+\/password$/.test(path)) {
         if (user.access !== 'admin') throw Error('Administrator access required.');
-        const target = one(db, 'SELECT email,deleted_at FROM users WHERE id=?', Number(path.split('/')[2]));
+        const target = one(db, 'SELECT id,email,access,deleted_at FROM users WHERE id=?', Number(path.split('/')[2]));
         if (!target) throw Error('Employee not found.');
         if (target.deleted_at) throw Error('This employee has been deleted from the team.');
-        await sendPasswordResetEmail(auth, target.email); return { ok: true };
+        if (target.access !== 'employee') throw Error('Use Change your password for your own administrator account.');
+        const targetProfile = [...loaded.profiles.values()].find(p => p.row.id === target.id);
+        if (!targetProfile) throw Error('Employee not found.');
+        return await resetEmployeePassword(targetProfile.uid, target.id, body?.current, body?.password);
       }
       if (method === 'PUT' && /^\/users\/\d+$/.test(path)) {
         const previous = one(db, 'SELECT email FROM users WHERE id=?', Number(path.split('/')[2]));

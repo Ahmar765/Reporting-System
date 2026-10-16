@@ -34,6 +34,11 @@ try {
   vite = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
   const database = await vite.ssrLoadModule('/src/firebase/database.ts');
   database.initializeProjectionEngine(await initSqlJs());
+  const schema = await database.openProjection();
+  assert.ok(database.all(schema, 'PRAGMA table_info(reports)').some(c => c.name === 'employee_edit_open'), 'A fresh browser projection must include the report edit migration.');
+  assert.ok(database.all(schema, 'PRAGMA table_info(reports)').some(c => c.name === 'employee_edit_count'));
+  assert.ok(database.all(schema, 'PRAGMA table_info(users)').some(c => c.name === 'deleted_at'));
+  schema.close();
   const { firebaseApi: api, firebaseUpload: upload } = await vite.ssrLoadModule('/src/firebase/service.ts');
   const { exportReport } = await vite.ssrLoadModule('/src/firebase/export.ts');
   const { readFile } = await vite.ssrLoadModule('/src/firebase/files.ts');
@@ -131,8 +136,12 @@ try {
   assert.equal((await api('/bootstrap')).unread, 0);
   await api('/auth/logout', {});
   await api('/auth/login', { email: 'admin@example.test', password: TEST_PASSWORD });
-  const backup = { ...fresh, name: 'Fixture Backup Administrator', email: 'backup@example.test', employee_code: 'TEST-BACKUP', access: 'admin', category_ids: [] };
-  await api('/users', backup);
+  const backup = { ...fresh, name: 'Fixture Backup Administrator', email: 'admin1@gmail.com', employee_code: 'TEST-BACKUP', access: 'admin', category_ids: [] };
+  const backupResult = await api('/users', backup);
+  assert.ok(!(await api('/bootstrap')).users.some(u => u.id === backupResult.id), 'Recovery administrators must stay out of member lists and selectors.');
+  assert.ok(!(await api('/analytics?start=2026-10-15&end=2026-10-15')).results.some(r => r.user.id === backupResult.id), 'Recovery administrators must stay out of counts and reports.');
+  const exported = await (await exportReport('/export/csv?dataset=summaries&start=2026-10-15&end=2026-10-15')).text();
+  assert.ok(!exported.includes(backup.name), 'Recovery administrators must stay out of downloadable summaries.');
   await api('/auth/password', { current: TEST_PASSWORD, password: 'Fixture-Changed-Passphrase!26' });
   await api('/auth/login', { email: backup.email, password: TEST_PASSWORD });
   assert.equal((await api('/bootstrap')).user.access, 'admin', 'The backup account must survive the primary administrator password change.');

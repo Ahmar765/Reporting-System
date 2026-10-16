@@ -5,6 +5,7 @@ import { parseUploadedTable } from './upload-data.js';
 import { securityHeaders, rateLimit } from './security.js';
 import { z, ZodError } from 'zod/v4';
 import { all, one, exec, now, transaction, audit, type DB, type Row } from './db.js';
+import { isRecoveryAdministrator } from '../shared/account-visibility.js';
 import { createSession, digest, verifyPassword, hashPassword, publicUser } from './auth.js';
 import { date, id, profile, reportInput, clock, zone, text } from './validation.js';
 import { settings, localToday, isWorking, summary, days, reportingStatus } from './domain.js';
@@ -179,7 +180,7 @@ export function createApp(db: DB, options: { attachments?: AttachmentStore; sess
           ...u,
           category_ids: all(db, 'SELECT category_id FROM user_categories WHERE user_id=?', n).map(c => c.category_id)
         };
-      }),
+      }).filter(u => !isRecoveryAdministrator(u)),
       kpis: req.user.access === 'admin' ? all(db, 'SELECT k.*,c.name AS category FROM kpis k JOIN categories c ON c.id=k.category_id') : all(db, 'SELECT DISTINCT k.*,c.name AS category FROM kpis k JOIN categories c ON c.id=k.category_id JOIN assignments a ON a.kpi_id=k.id WHERE a.user_id=?', req.user.id),
       assignments: req.user.access === 'admin' ? all(db, 'SELECT * FROM assignments') : all(db, 'SELECT * FROM assignments WHERE user_id=?', req.user.id),
       settings: settings(db),
@@ -277,9 +278,12 @@ export function createApp(db: DB, options: { attachments?: AttachmentStore; sess
     admin(req);
     const uid = id.parse(req.params.id);
     if (getUser(uid).deleted_at) fail(409, 'This employee has been deleted from the team.');
+    if (getUser(uid).access !== 'employee') fail(403, 'Use Change your password for your own administrator account.');
     const b = z.object({
+      current: z.string().min(1).max(128),
       password: z.string().min(12).max(128)
     }).parse(req.body);
+    if (!(await verifyPassword(b.current, req.user.password_hash))) fail(400, 'Your administrator password is incorrect.');
     const hash = await hashPassword(b.password);
     transaction(db, () => {
       exec(db, 'UPDATE users SET password_hash=? WHERE id=?', hash, uid);
@@ -614,7 +618,7 @@ export function createApp(db: DB, options: { attachments?: AttachmentStore; sess
       end
     } = range(req);
     const uid = req.query.user ? scope(req, req.query.user) : null;
-    const users = (req.user.access === 'admin' ? all(db, 'SELECT u.*,r.name AS role_name FROM users u JOIN roles r ON r.id=u.role_id WHERE ' + (uid ? 'u.id=?' : 'u.active=1'), ...(uid ? [uid] : [])) : [getUser(req.user.id)]).filter(u => !req.query.role || String(u.role_id) === req.query.role);
+    const users = (req.user.access === 'admin' ? all(db, 'SELECT u.*,r.name AS role_name FROM users u JOIN roles r ON r.id=u.role_id WHERE ' + (uid ? 'u.id=?' : 'u.active=1'), ...(uid ? [uid] : [])) : [getUser(req.user.id)]).filter(u => !isRecoveryAdministrator(u) && (!req.query.role || String(u.role_id) === req.query.role));
     const category = req.query.category ? id.parse(req.query.category) : undefined;
     const status = req.query.status ? String(req.query.status) : undefined;
     const results = users.map(u => {
@@ -746,7 +750,7 @@ export function createApp(db: DB, options: { attachments?: AttachmentStore; sess
       end
     } = range(req);
     const uid = req.query.user ? scope(req, req.query.user) : req.user.access === 'admin' ? null : req.user.id;
-    const users = (uid ? [getUser(uid)] : all(db, 'SELECT u.*,r.name AS role_name FROM users u JOIN roles r ON r.id=u.role_id WHERE u.active=1')).filter(u => !req.query.role || String(u.role_id) === req.query.role);
+    const users = (uid ? [getUser(uid)] : all(db, 'SELECT u.*,r.name AS role_name FROM users u JOIN roles r ON r.id=u.role_id WHERE u.active=1')).filter(u => !isRecoveryAdministrator(u) && (!req.query.role || String(u.role_id) === req.query.role));
     const cat = req.query.category ? id.parse(req.query.category) : undefined;
     const status = req.query.status ? String(req.query.status) : undefined;
     const results = users.map(u => ({

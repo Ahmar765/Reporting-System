@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { LayoutDashboard, FileText, Users, Download, Bell, Settings2, ShieldCheck, LogOut, Menu, Plus, ChevronRight, ArrowRight, Leaf, CalendarDays, FileSpreadsheet, X } from 'lucide-react';
+import { LayoutDashboard, FileText, Users, Download, Bell, Settings2, ShieldCheck, LogOut, Menu, Plus, ChevronRight, ArrowRight, Leaf, CalendarDays, FileSpreadsheet, KeyRound, X } from 'lucide-react';
 import { api, localDate, type Row } from './api';
 import { Field } from './components';
 import Dashboard from './Dashboard';
@@ -10,6 +10,8 @@ import Reports from './Reports';
 import { Team } from './Management';
 import { Settings, Exports, Notifications, Audit } from './Workspace';
 import './styles.css';
+import Passwords from './Passwords';
+import { workspaceAccountName } from '../shared/account-visibility';
 function Login({
   onLogin
 }: {
@@ -62,6 +64,7 @@ function App() {
   };
   const refresh = async () => {
     const result = await api('/bootstrap');
+    setGlobalError('');
     setData(result);
   };
   useEffect(() => {
@@ -143,6 +146,10 @@ function App() {
     icon: Download
   }];
   const utility = [{
+    id: 'passwords',
+    label: 'Passwords',
+    icon: KeyRound
+  }, {
     id: 'notifications',
     label: 'Notifications',
     icon: Bell
@@ -168,7 +175,7 @@ function App() {
             id,
             label,
             icon: Icon
-          }) => <button key={id} className={page === id ? 'active' : ''} onClick={() => navigate(id)}><Icon size={18} />{label}{id === 'notifications' && data.unread > 0 && <span className="count">{data.unread}</span>}</button>)}</nav><div className="account"><span className="avatar">{data.user.name.slice(0, 1)}</span><div><strong>{data.user.name}</strong><small>{admin ? 'Administrator' : data.user.role_name}</small></div><button aria-label="Sign out" className="icon-button" onClick={async () => {
+          }) => <button key={id} className={page === id ? 'active' : ''} onClick={() => navigate(id)}><Icon size={18} />{label}{id === 'notifications' && data.unread > 0 && <span className="count">{data.unread}</span>}</button>)}</nav><div className="account"><span className="avatar">{workspaceAccountName(data.user).slice(0, 1)}</span><div><strong>{workspaceAccountName(data.user)}</strong><small>{admin ? 'Administrator' : data.user.role_name}</small></div><button aria-label="Sign out" className="icon-button" onClick={async () => {
             if (dirty && !confirm('Sign out with unsaved report changes?')) return;
             try {
               await api('/auth/logout', {});
@@ -177,7 +184,7 @@ function App() {
             } catch (e) {
               toast((e as Error).message);
             }
-          }}><LogOut size={16} /></button></div></div></aside><div className="workspace"><header className="topbar"><button className="mobile-menu icon-button" aria-label="Open navigation" onClick={() => setMobile(true)}><Menu size={22} /></button><div className="breadcrumb">Workspace<ChevronRight size={14} /><strong>{label}</strong></div><div className="topbar-right"><span className="timezone">{data.settings.timezone}</span><button className="icon-button notification-button" aria-label="Open notifications" onClick={() => navigate('notifications')}><Bell size={19} />{data.unread > 0 && <i />}</button><span className="avatar small-avatar">{data.user.name[0]}</span></div></header><main id="main"><div className="page-topline"><span>{new Intl.DateTimeFormat('en-GB', {
+          }}><LogOut size={16} /></button></div></div></aside><div className="workspace"><header className="topbar"><button className="mobile-menu icon-button" aria-label="Open navigation" onClick={() => setMobile(true)}><Menu size={22} /></button><div className="breadcrumb">Workspace<ChevronRight size={14} /><strong>{label}</strong></div><div className="topbar-right"><button className="text-button password-shortcut" onClick={() => navigate('passwords')}><KeyRound size={17} />Password</button><span className="timezone">{data.settings.timezone}</span><button className="icon-button notification-button" aria-label="Open notifications" onClick={() => navigate('notifications')}><Bell size={19} />{data.unread > 0 && <i />}</button><span className="avatar small-avatar">{workspaceAccountName(data.user)[0]}</span></div></header><main id="main"><div className="page-topline"><span>{new Intl.DateTimeFormat('en-GB', {
               weekday: 'long',
               day: 'numeric',
               month: 'long',
@@ -211,7 +218,7 @@ function App() {
  {(page === 'dashboard' || page === 'summaries') && <Dashboard key={page} data={data} filters={filters} onSelect={id => setFilters({
           ...filters,
           user: String(id)
-        })} toast={toast} />}{page === 'reports' && <Reports filters={filters} onOpen={id => navigate('editor', id)} onCreate={() => navigate('editor')} canCreate={!admin} />}{page === 'editor' && <ReportEditor key={reportId || 'new'} data={data} reportId={reportId} onBack={() => navigate('reports')} onDirty={setDirty} toast={toast} />}{page === 'team' && admin && <Team data={data} refresh={refresh} toast={toast} />}{page === 'uploads' && admin && <UploadedInsights data={data} filters={filters} />}{page === 'settings' && <Settings data={data} refresh={refresh} toast={toast} />}{page === 'exports' && <Exports filters={filters} />}{page === 'notifications' && <Notifications data={data} refresh={refresh} toast={toast} />}{page === 'audit' && admin && <Audit />}<footer className="page-footer"><span>Cadence · BD Team Reporting</span><span>Every metric has context. Every person has a role.</span></footer></main></div>{message && <div className="toast" role="status">{message}<button aria-label="Dismiss notification" onClick={() => setMessage('')}><X size={16} /></button></div>}</div>;
+        })} toast={toast} />}{page === 'reports' && <Reports filters={filters} onOpen={id => navigate('editor', id)} onCreate={() => navigate('editor')} canCreate={!admin} />}{page === 'editor' && <ReportEditor key={reportId || 'new'} data={data} reportId={reportId} onBack={() => navigate('reports')} onDirty={setDirty} toast={toast} />}{page === 'team' && admin && <Team data={data} refresh={refresh} toast={toast} />}{page === 'uploads' && admin && <UploadedInsights data={data} filters={filters} />}{page === 'passwords' && <Passwords data={data} />}{page === 'settings' && <Settings data={data} refresh={refresh} toast={toast} />}{page === 'exports' && <Exports filters={filters} />}{page === 'notifications' && <Notifications data={data} refresh={refresh} toast={toast} />}{page === 'audit' && admin && <Audit />}<footer className="page-footer"><span>Cadence · BD Team Reporting</span><span>Every metric has context. Every person has a role.</span></footer></main></div>{message && <div className="toast" role="status">{message}<button aria-label="Dismiss notification" onClick={() => setMessage('')}><X size={16} /></button></div>}</div>;
 }
 class ErrorBoundary extends React.Component<{
   children: React.ReactNode;

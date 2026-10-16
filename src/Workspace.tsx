@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { Download, Bell, CheckCheck, FileSpreadsheet, FileText, Settings2 } from 'lucide-react';
 import { api, apiBlob, firebaseMode, timestamp, localDate, type Row } from './api';
 import { Field, Badge, Empty } from './components';
+import { PasswordForm } from './Passwords';
+import { displayAuditDetails } from '../shared/account-visibility';
 type Props = {
   data: Row;
   refresh: () => Promise<void>;
@@ -19,10 +21,6 @@ export function Settings({
     start_date: localDate(data.settings.timezone),
     end_date: localDate(data.settings.timezone),
     reason: ''
-  });
-  const [password, setPassword] = useState({
-    current: '',
-    password: ''
   });
   const admin = data.user.access === 'admin';
   const submit = async (path: string, body: unknown, method = 'POST') => {
@@ -84,21 +82,7 @@ export function Settings({
               ...leave,
               reason: e.target.value
             })} /></Field><button className="secondary">Approve leave</button><div className="compact-list">{data.leave.map((l: Row) => <div key={l.id}><strong>{data.users.find((u: Row) => u.id === l.user_id)?.name}</strong><span>{l.start_date} — {l.end_date}</span></div>)}</div></form></>}
- <form className="panel" onSubmit={async e => {
-      e.preventDefault();
-      try {
-        await api('/auth/password', password);
-        window.location.reload();
-      } catch (e) {
-        setError((e as Error).message);
-      }
-    }}><h2>Change your password</h2><p className="muted">{firebaseMode ? 'Changing your password signs you out. Sign in again with your new password.' : 'Changing your password signs out every session, including this one.'}</p><div className="form-grid"><Field label="Current password"><input required type="password" autoComplete="current-password" value={password.current} onChange={e => setPassword({
-            ...password,
-            current: e.target.value
-          })} /></Field><Field label="New password (12+ characters)"><input required type="password" minLength={12} maxLength={128} autoComplete="new-password" value={password.password} onChange={e => setPassword({
-            ...password,
-            password: e.target.value
-          })} /></Field></div><button className="primary">Change password</button></form></>;
+ <PasswordForm /></>;
 }
 export function Exports({
   filters
@@ -161,8 +145,8 @@ export function Audit() {
   useEffect(() => {
     api('/audit?page=' + page).then(setResult).catch(e => setError(e.message));
   }, [page]);
-  return <><div className="section-intro"><div><span className="eyebrow">ACCOUNTABILITY, BUILT IN</span><h1>A clear record of change.</h1><p>Authentication, reporting, review, configuration, and export events.</p></div></div>{error && <div className="error" role="alert">{error}</div>}<section className="panel"><div className="table-scroll"><table><thead><tr><th>When</th><th>Actor</th><th>Action</th><th>Record</th><th>Details</th></tr></thead><tbody>{result?.rows.map((a: Row) => <tr key={a.id}><td>{timestamp(a.created_at)}</td><td>{a.actor || 'System'}</td><td>{a.action}</td><td>{a.entity} #{a.entity_id}</td><td><details><summary>View change</summary><pre>{JSON.stringify({
+  return <><div className="section-intro"><div><span className="eyebrow">ACCOUNTABILITY, BUILT IN</span><h1>A clear record of change.</h1><p>Authentication, reporting, review, configuration, and export events.</p></div></div>{error && <div className="error" role="alert">{error}</div>}<section className="panel"><div className="table-scroll"><table><thead><tr><th>When</th><th>Actor</th><th>Action</th><th>Record</th><th>Details</th></tr></thead><tbody>{result?.rows.map((a: Row) => <tr key={a.id}><td>{timestamp(a.created_at)}</td><td>{displayAuditDetails(a.actor || 'System')}</td><td>{a.action}</td><td>{a.entity} #{a.entity_id}</td><td><details><summary>View change</summary><pre>{displayAuditDetails(JSON.stringify({
                       before: a.before_json ? JSON.parse(a.before_json) : null,
                       after: a.after_json ? JSON.parse(a.after_json) : null
-                    }, null, 2)}</pre></details></td></tr>)}</tbody></table></div><div className="pagination"><span>{result?.total || 0} events</span><button disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button><button disabled={!result || page * 30 >= result.total} onClick={() => setPage(page + 1)}>Next</button></div></section></>;
+                    }, null, 2))}</pre></details></td></tr>)}</tbody></table></div><div className="pagination"><span>{result?.total || 0} events</span><button disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button><button disabled={!result || page * 30 >= result.total} onClick={() => setPage(page + 1)}>Next</button></div></section></>;
 }

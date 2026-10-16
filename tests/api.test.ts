@@ -6,6 +6,22 @@ import { createApp } from '../server/app.js';
 import { all, one, exec } from '../server/db.js';
 import { localToday } from '../server/domain.js';
 import { fixture, assign, reportBody, TEST_PASSWORD } from './helpers.js';
+test('administrator sets an employee password in the platform after confirming their own password', async () => {
+  const db = await fixture(), server = createApp(db).listen(0, '127.0.0.1');
+  await new Promise<void>(resolve => server.once('listening', resolve));
+  const base = 'http://127.0.0.1:' + (server.address() as AddressInfo).port + '/api';
+  try {
+    const login = await fetch(base + '/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'admin@example.test', password: TEST_PASSWORD }) });
+    const admin = await login.json(), cookie = login.headers.get('set-cookie')!.split(';')[0];
+    const reset = (current: string, user = 2) => fetch(base + `/users/${user}/password`, { method: 'POST', headers: { 'Content-Type': 'application/json', cookie, 'x-csrf-token': admin.csrf }, body: JSON.stringify({ current, password: 'Fixture-New-Employee-Password!26' }) });
+    assert.equal((await reset('incorrect')).status, 400);
+    assert.equal((await reset(TEST_PASSWORD, 1)).status, 403);
+    assert.equal((await reset(TEST_PASSWORD)).status, 200);
+    const employee = await fetch(base + '/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'outreach@example.test', password: 'Fixture-New-Employee-Password!26' }) });
+    assert.equal(employee.status, 200);
+    assert.ok(!JSON.stringify(all(db, 'SELECT * FROM audit_logs')).includes('Fixture-New-Employee-Password!26'));
+  } finally { await new Promise<void>(resolve => server.close(() => resolve())); db.close(); }
+});
 test('authenticated reporting, management, export and audit integration', async t => {
   const db = await fixture();
   const aid = assign(db);
@@ -390,10 +406,14 @@ test('authenticated reporting, management, export and audit integration', async 
       assert.ok(one(db, "SELECT * FROM audit_logs WHERE action='employee.deleted' AND entity_id='3'"));
     });
     await t.test('separate administrator credentials survive the primary administrator password change', async () => {
-      const created = await request('/users', admin, { name: 'Fixture Backup Admin', email: 'backup@example.test', employee_code: 'TEST-BACKUP-ADMIN', role_id: 1, access: 'admin', joining_date: date, timezone: 'Asia/Karachi', workdays: [1, 2, 3, 4, 5], deadline: '22:00', notifications: true, email_notifications: false, category_ids: [], password: TEST_PASSWORD });
+      const created = await request('/users', admin, { name: 'Fixture Backup Admin', email: 'admin1@gmail.com', employee_code: 'TEST-BACKUP-ADMIN', role_id: 1, access: 'admin', joining_date: date, timezone: 'Asia/Karachi', workdays: [1, 2, 3, 4, 5], deadline: '22:00', notifications: true, email_notifications: false, category_ids: [], password: TEST_PASSWORD });
+      const visible = await request('/bootstrap', admin);
+      assert.ok(!visible.data.users.some((u: any) => u.id === created.data.id));
+      const analytics = await request('/analytics?start=' + date + '&end=' + date, admin);
+      assert.ok(!analytics.data.results.some((r: any) => r.user.id === created.data.id));
       assert.equal(created.status, 201);
       assert.equal((await request('/auth/password', admin, { current: TEST_PASSWORD, password: 'Fixture-Changed-Passphrase!26' })).status, 200);
-      const backup = await login('backup@example.test');
+      const backup = await login('admin1@gmail.com');
       assert.equal((await request('/bootstrap', backup)).data.user.access, 'admin');
       assert.equal((await request('/users/1', backup, {}, 'DELETE')).status, 403);
       assert.equal((await request('/users/' + created.data.id, backup, {}, 'DELETE')).status, 403);

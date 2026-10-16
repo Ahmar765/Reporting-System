@@ -3,6 +3,7 @@ import { z } from 'zod/v4';
 import { settings, localToday, isWorking, summary, days, reportingStatus } from '../../server/domain';
 import { notificationSqlFilter } from '../../server/notification-policy';
 import { canChangeReport, canStartReportEdit } from '../../server/report-edit-policy';
+import { isRecoveryAdministrator } from '../../shared/account-visibility';
 import { date, id, profile, reportInput, clock, zone, text } from '../../server/validation';
 import { all, one, exec, now, transaction, audit, type DB } from './database';
 import type { Row } from '../../shared/query';
@@ -53,7 +54,7 @@ export function registerReportingRoutes(app: ClientRouter, db: DB) {
           ...u,
           category_ids: all(db, 'SELECT category_id FROM user_categories WHERE user_id=?', n).map(c => c.category_id)
         };
-      }),
+      }).filter(u => !isRecoveryAdministrator(u)),
       kpis: req.user.access === 'admin' ? all(db, 'SELECT k.*,c.name AS category FROM kpis k JOIN categories c ON c.id=k.category_id') : all(db, 'SELECT DISTINCT k.*,c.name AS category FROM kpis k JOIN categories c ON c.id=k.category_id JOIN assignments a ON a.kpi_id=k.id WHERE a.user_id=?', req.user.id),
       assignments: req.user.access === 'admin' ? all(db, 'SELECT * FROM assignments') : all(db, 'SELECT * FROM assignments WHERE user_id=?', req.user.id),
       settings: settings(db),
@@ -378,7 +379,7 @@ export function registerReportingRoutes(app: ClientRouter, db: DB) {
       end
     } = range(req);
     const uid = req.query.user ? scope(req, req.query.user) : null;
-    const users = (req.user.access === 'admin' ? all(db, 'SELECT u.*,r.name AS role_name FROM users u JOIN roles r ON r.id=u.role_id WHERE ' + (uid ? 'u.id=?' : 'u.active=1'), ...(uid ? [uid] : [])) : [getUser(req.user.id)]).filter(u => !req.query.role || String(u.role_id) === req.query.role);
+    const users = (req.user.access === 'admin' ? all(db, 'SELECT u.*,r.name AS role_name FROM users u JOIN roles r ON r.id=u.role_id WHERE ' + (uid ? 'u.id=?' : 'u.active=1'), ...(uid ? [uid] : [])) : [getUser(req.user.id)]).filter(u => !isRecoveryAdministrator(u) && (!req.query.role || String(u.role_id) === req.query.role));
     const category = req.query.category ? id.parse(req.query.category) : undefined;
     const status = req.query.status ? String(req.query.status) : undefined;
     const results = users.map(u => {

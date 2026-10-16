@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Plus, Users, Target, Pencil, ShieldCheck, Trash2 } from 'lucide-react';
 import { api, firebaseMode, localDate, number, type Row } from './api';
+import { PasswordForm } from './Passwords';
 import { Field, Badge, Empty } from './components';
 type Props = {
   data: Row;
@@ -101,21 +102,7 @@ export function Team({
             email_notifications: e.target.checked
           })} />{firebaseMode ? 'Email reminders unavailable on this free deployment' : 'Email reminders when SMTP is configured'}</label></div><button disabled={busy} className="primary">{busy ? 'Saving…' : 'Save employee'}</button></form>}
  {deleting && <section className="panel" aria-label="Confirm employee deletion" ref={deleteConfirmation} tabIndex={-1}><h2>Delete {deleting.name}?</h2><p>This removes {deleting.name} from Team members and blocks their workspace access. Their past reports, uploaded files, and audit history will remain available to administrators.</p><p className="muted small">Account: {deleting.email}</p><div className="inline"><button type="button" className="secondary" disabled={deletingBusy} onClick={() => setDeleting(null)}>Cancel deletion</button><button type="button" className="primary" disabled={deletingBusy} onClick={() => void deleteEmployee()}><Trash2 size={16} />{deletingBusy ? 'Deleting…' : 'Delete employee'}</button></div></section>}
- {reset && <form className="panel" onSubmit={async e => {
-      e.preventDefault();
-      try {
-        await api('/users/' + reset.id + '/password', {
-          ...(firebaseMode ? {} : { password: reset.password })
-        });
-        setReset(null);
-        toast(firebaseMode ? 'Password reset email sent to the employee.' : 'Password reset. Existing sessions revoked.');
-      } catch (err) {
-        setError((err as Error).message);
-      }
-    }}><h2>Reset password · {reset.name}</h2>{firebaseMode ? <p>A password reset link will be emailed to {reset.email}.</p> : <Field label="New password (12+ characters)"><input required minLength={12} type="password" autoComplete="new-password" value={reset.password} onChange={e => setReset({
-          ...reset,
-          password: e.target.value
-        })} /></Field>}<div className="inline"><button className="primary">{firebaseMode ? 'Send reset email' : 'Reset password'}</button><button type="button" onClick={() => setReset(null)}>Cancel</button></div></form>}
+ {reset && <PasswordForm key={reset.id} employee={reset.id === data.user.id ? undefined : reset} onCancel={() => setReset(null)} />}
  <section className="panel"><div className="panel-heading"><h2><Users size={18} />Team members</h2><input type="search" aria-label="Search employees" placeholder="Search name, role or email…" value={search} onChange={e => setSearch(e.target.value)} /></div><div className="table-scroll"><table><thead><tr><th>Employee</th><th>Role / access</th><th>Schedule</th><th>Status</th><th>Actions</th></tr></thead><tbody>{data.users.filter((u: Row) => !u.deleted_at && (u.name + ' ' + u.role_name + ' ' + u.email).toLowerCase().includes(search.toLowerCase())).map((u: Row) => <tr key={u.id}><td><strong>{u.name}</strong><small>{u.email} · {u.employee_code}</small></td><td>{u.role_name}<small>{u.access}</small></td><td>{u.deadline}<small>{u.timezone}</small></td><td><Badge status={u.active ? 'active' : 'inactive'} /></td><td><div className="inline"><button className="icon-button" aria-label={'Edit ' + u.name} onClick={() => {
                     setForm({
                       ...u,
@@ -124,10 +111,10 @@ export function Team({
                       password: ''
                     });
                     setError('');
-                  }}><Pencil size={15} /></button><button className="text-button" onClick={() => setReset({
+                  }}><Pencil size={15} /></button>{(u.access === 'employee' || u.id === data.user.id) && <button className="text-button" onClick={() => setReset({
                     ...u,
                     password: ''
-                  })}>Reset password</button>{u.id !== data.user.id && <button className="text-button" onClick={async () => {
+                  })}>Reset password</button>}{u.id !== data.user.id && <button className="text-button" onClick={async () => {
                     if (!confirm((u.active ? 'Deactivate ' : 'Activate ') + u.name + '?')) return;
                     try {
                       await api('/users/' + u.id + '/status', {
