@@ -16,6 +16,46 @@ beforeEach(async () => {
     await Promise.all([setDoc(doc(d, 'cadenceProfiles/admin'), profile(1, 'admin', 'admin')), setDoc(doc(d, 'cadenceProfiles/employee'), profile(2, 'employee')), setDoc(doc(d, 'cadenceProfiles/colleague'), profile(3, 'colleague')), setDoc(doc(d, 'cadenceProfiles/inactive'), profile(4, 'inactive', 'employee', 0)), setDoc(doc(d, 'cadenceConfig/main'), { revision: 0, tables: {}, reviewers: [] }), setDoc(doc(d, 'cadenceReports/2_2026-10-15'), report()), setDoc(doc(d, 'cadenceReports/3_2026-10-15'), report(3)), setDoc(doc(d, 'cadenceRecords/private'), { password_hash: 'fixture-secret' })]);
   });
 });
+const crmFixture = (id='crm-fixture', owner=2) => ({ id,kind:'lead',origin:'lead',name:'Fixture contact',email:'client@example.test',phone:'',company:'Fixture',title:'CEO',headline:'',website:'',linkedin:'',links:[],city:'',country:'United States',timezone:'',industry:'',degree:'',channel:'LinkedIn',source:'Added by team',followed:'',visited:'',project:'Fixture project',value:1000,heat:'Warm',notes:'',whatsapp:false,stage:'New',owner,version:1,created:'2026-10-19T10:00:00Z',updated:'2026-10-19T10:00:00Z',stageAt:'2026-10-19T10:00:00Z',lastContact:null,contacts:0,closeReason:'',archived:false,score:80,tier:'A',segment:'Potential client',fit:'Custom software or web app',seniority:'Owner or C-level',market:'Target market',why:[],nextStep:'Contact',tasks:[] });
+function crmWriteBatch(d, record, actorUid='employee', actor=2) {
+  const batch=writeBatch(d);
+  batch.set(doc(d,'cadenceCrmRecords',record.id),{...record,actorUid,changedAt:serverTimestamp()});
+  batch.set(doc(d,'cadenceCrmRecords',record.id,'events',String(record.version)),{id:`${record.id}_${record.version}`,recordId:record.id,at:'2026-10-19T10:00:00Z',actor,actorUid,actorName:actorUid,kind:'details',text:'Fixture change',changedAt:serverTimestamp()});
+  return batch;
+}
+test('CRM scope, atomic history, viewer restrictions and reporting isolation', async()=>{
+  await assertSucceeds(crmWriteBatch(db(),crmFixture()).commit());
+  await assertFails(getDoc(doc(db('colleague'),'cadenceCrmRecords/crm-fixture')));
+  await assertFails(getDocs(collection(db(),'cadenceCrmRecords')));
+  await assertSucceeds(getDocs(query(collection(db(),'cadenceCrmRecords'),where('owner','==',2))));
+  await assertSucceeds(getDocs(query(collection(db(),'cadenceCrmRecords'),where('owner','==',null))));
+  await assertFails(crmWriteBatch(db(),crmFixture('foreign-create',3)).commit());
+  await assertFails(crmWriteBatch(db(),{...crmFixture(),version:3}).commit());
+  await assertFails(updateDoc(doc(db(),'cadenceCrmRecords/crm-fixture'),{version:2,actorUid:'employee',changedAt:serverTimestamp()}));
+  await assertFails(deleteDoc(doc(db(),'cadenceCrmRecords/crm-fixture/events/1')));
+  await assertFails(crmWriteBatch(db(),{...crmFixture(),version:2,archived:true}).commit());
+  const person={id:3,uid:'colleague',name:'colleague',role:'manager',active:true};
+  await assertSucceeds(setDoc(doc(db('admin'),'cadenceCrmPeople/colleague'),person));
+  await assertSucceeds(getDocs(collection(db('colleague'),'cadenceCrmRecords')));
+  await assertSucceeds(crmWriteBatch(db('colleague'),{...crmFixture(),version:2,owner:3},'colleague',3).commit());
+  await assertFails(getDoc(doc(db('colleague'),'cadenceReports/2_2026-10-15')));
+  await assertFails(setDoc(doc(db('colleague'),'cadenceCrmPeople/colleague'),{...person,role:'admin'}));
+  await assertSucceeds(setDoc(doc(db('admin'),'cadenceCrmPeople/colleague'),{...person,role:'viewer'}));
+  await assertSucceeds(getDocs(collection(db('colleague'),'cadenceCrmRecords')));
+  await assertFails(crmWriteBatch(db('colleague'),{...crmFixture(),version:3,owner:3},'colleague',3).commit());
+  await assertFails(crmWriteBatch(db('inactive'),crmFixture('inactive-create',4),'inactive',4).commit());
+});
+
+test('CRM imports can atomically create eight records and histories within rule access limits', async()=>{
+  const adminDb=db('admin'), batch=writeBatch(adminDb);
+  for(let i=0;i<8;i++){
+    const record=crmFixture('import-'+i,null);
+    batch.set(doc(adminDb,'cadenceCrmRecords',record.id),{...record,actorUid:'admin',changedAt:serverTimestamp()});
+    batch.set(doc(adminDb,'cadenceCrmRecords',record.id,'events','1'),{id:record.id+'_1',recordId:record.id,at:'2026-10-19T10:00:00Z',actor:1,actorUid:'admin',actorName:'admin',kind:'import',text:'Fixture import',changedAt:serverTimestamp()});
+  }
+  await assertSucceeds(batch.commit());
+});
+
 test('anonymous, uninvited, inactive, and cross-employee reads are denied', async () => {
   for (const d of [env.unauthenticatedContext().firestore(), db('uninvited'), db('inactive')]) await assertFails(getDoc(doc(d, 'cadenceReports/2_2026-10-15')));
   await assertFails(getDoc(doc(db(), 'cadenceReports/3_2026-10-15')));
@@ -24,6 +64,22 @@ test('anonymous, uninvited, inactive, and cross-employee reads are denied', asyn
   await assertSucceeds(getDocs(query(collection(db(), 'cadenceReports'), where('owner', '==', 2))));
   await assertSucceeds(getDocs(collection(db('admin'), 'cadenceReports')));
   await assertFails(getDoc(doc(db('admin'), 'cadenceRecords/private')));
+});
+test('mailbox credentials are encrypted, employee-owned, and never readable by another account', async () => {
+  const mailbox={email:'staff-mailbox@aibitsoft.com',iv:'A'.repeat(16),password:'B'.repeat(24),version:1};
+  await assertSucceeds(setDoc(doc(db(),'cadenceMailboxes/employee'),mailbox));
+  await assertSucceeds(getDoc(doc(db(),'cadenceMailboxes/employee')));
+  await assertSucceeds(setDoc(doc(db(),'cadenceMailboxes/employee'),{...mailbox,version:2,password:'B'.repeat(2048)}));
+  await assertFails(setDoc(doc(db('colleague'),'cadenceMailboxes/employee'),{...mailbox,version:2}));
+  await assertFails(setDoc(doc(db(),'cadenceMailboxes/employee'),{...mailbox,version:2,smtpHost:'aibitsol.com'}));
+  await assertFails(getDoc(doc(db('colleague'),'cadenceMailboxes/employee')));
+  await assertFails(getDoc(doc(db('admin'),'cadenceMailboxes/employee')));
+  await assertFails(setDoc(doc(db(),'cadenceMailboxes/employee'),{...mailbox,password:'plaintext mailbox password'}));
+  await assertFails(getDocs(collection(db(),'cadenceMailboxes')));
+  await assertFails(setDoc(doc(db('inactive'),'cadenceMailboxes/inactive'),{email:'inactive@example.test',iv:'A'.repeat(16),password:'B'.repeat(24),version:1}));
+  await assertFails(deleteDoc(doc(db('colleague'),'cadenceMailboxes/employee')));
+  await assertFails(deleteDoc(doc(db('admin'),'cadenceMailboxes/employee')));
+  await assertSucceeds(deleteDoc(doc(db(),'cadenceMailboxes/employee')));
 });
 test('employees cannot promote themselves, alter targets, forge timestamps, or overwrite stale versions', async () => {
   const p = profile(2, 'employee');
@@ -98,7 +154,8 @@ test('one employee edit survives saves and cannot be reset, reopened, or granted
   await assertSucceeds(reportTransition('employee', { status: 'correction_requested', employee_edit_count: 1, employee_edit_open: 1 }));
   await assertFails(reportTransition('employee', { employee_edit_count: 0 }));
   await assertSucceeds(reportTransition('employee', { achievements: 'Updated during the one edit' }));
-  await assertSucceeds(reportTransition('employee', { status: 'corrected', employee_edit_open: 0 }, { submittedAt: serverTimestamp() }));
+  await assertFails(reportTransition('employee', { status: 'corrected', employee_edit_open: 0 }, { submittedAt: serverTimestamp() }));
+  await assertSucceeds(reportTransition('employee', { status: 'submitted', employee_edit_open: 0 }, { submittedAt: serverTimestamp() }));
   const after = (await getDoc(ref)).data();
   if (!after.firstSubmittedAt.isEqual(firstSubmittedAt)) throw Error('First submission timestamp changed');
   await assertFails(reportTransition('employee', { status: 'correction_requested', employee_edit_open: 1 }));
@@ -107,6 +164,28 @@ test('one employee edit survives saves and cannot be reset, reopened, or granted
   await assertFails(updateDoc(ref, { files: { forged: {} }, revision: after.revision + 1, changedAt: serverTimestamp() }));
   await assertSucceeds(reportTransition('admin', { status: 'approved' }));
 });
+test('edit cutoff uses the original server submission and blocks open edits and files after the next day', async () => {
+  const startToday = Math.floor((Date.now() + 5 * 3600000) / 86400000) * 86400000 - 5 * 3600000;
+  const seed = async (daysAgo, opened = false) => {
+    const submitted = Timestamp.fromMillis(startToday - daysAgo * 86400000 + 3600000);
+    const value = report(2, opened ? 'correction_requested' : 'submitted');
+    value.firstSubmittedAt = submitted; value.submittedAt = submitted;
+    value.report.employee_edit_count = opened ? 1 : 0;
+    value.report.employee_edit_open = opened ? 1 : 0;
+    await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'cadenceReports/2_2026-10-15'), value));
+  };
+  await seed(2);
+  await assertFails(reportTransition('employee', { status: 'correction_requested', employee_edit_count: 1, employee_edit_open: 1 }));
+  await assertFails(reportTransition('admin', { status: 'correction_requested' }));
+  await seed(2, true);
+  await assertFails(reportTransition('employee', { achievements: 'Expired save' }));
+  await assertFails(reportTransition('employee', { status: 'submitted', employee_edit_open: 0 }, { submittedAt: serverTimestamp() }));
+  await assertFails(reportTransition('employee', { achievements: 'Reset original timestamp' }, { firstSubmittedAt: serverTimestamp() }));
+  await assertFails(updateDoc(doc(db(), 'cadenceReports/2_2026-10-15'), { files: { forged: {} }, revision: 1, changedAt: serverTimestamp() }));
+  await seed(1);
+  await assertSucceeds(reportTransition('employee', { status: 'correction_requested', employee_edit_count: 1, employee_edit_open: 1 }));
+});
+
 test('admins cannot create or modify employee targets, KPIs, or scoring models directly', async () => {
   const d = db('admin'), p = profile(2, 'employee');
   await assertFails(setDoc(doc(d, 'cadenceProfiles/employee'), { ...p, revision: 1, tables: { ...p.tables, assignments: [{ target: 100 }] }, actorUid: 'admin', changedAt: serverTimestamp() }));
@@ -124,4 +203,26 @@ test('employee removal revokes stale sessions, keeps history readable by admins,
   await assertSucceeds(getDoc(doc(adminDb, 'cadenceReports/2_2026-10-15')));
   await assertFails(updateDoc(ref, { 'row.deleted_at': null, 'row.active': 1, revision: 2, actorUid: 'admin', changedAt: serverTimestamp() }));
   await assertFails(deleteDoc(ref));
+});
+
+
+test('bid follow-ups are isolated, narrowly editable and have immutable history',async()=>{
+  await env.withSecurityRulesDisabled(async ctx=>{
+    await setDoc(doc(ctx.firestore(),'cadenceConfig/main'),{tables:{categories:[{id:1,name:'Upwork'}]}});
+    await setDoc(doc(ctx.firestore(),'cadenceReports/2_2026-10-15'),{...report(2,'submitted'),activities:[{category_id:1,job_key:'job-1',status:'submitted'}]});
+  });
+  const key='2_2026-10-15_job-1',values={view:'yes',view_date:'2026-10-16',lead:'yes',meeting_date:'',status:'viewed',status_message:'',boost_refund:'refunded'};
+  const tracking={owner:2,reportKey:'2_2026-10-15',jobKey:'job-1',index:0,categoryIndex:0,version:1,values,actorUid:'employee',changedAt:serverTimestamp()};
+  const write=(d,record)=>{const b=writeBatch(d);b.set(doc(d,'cadenceJobFollowups',key),record);b.set(doc(d,'cadenceJobFollowups',key,'history',String(record.version)),{owner:2,version:record.version,values:record.values,actorUid:record.actorUid,createdAt:serverTimestamp()});return b.commit();};
+  await assertFails(write(db('colleague'),{...tracking,actorUid:'colleague'}));
+  await assertFails(write(db(),{...tracking,values:{...values,rate:10}}));
+  await assertSucceeds(write(db(),tracking));
+  await assertSucceeds(getDocs(query(collection(db(),'cadenceJobFollowups'),where('owner','==',2))));
+  await assertFails(getDoc(doc(db('colleague'),'cadenceJobFollowups',key)));
+  await assertFails(write(db(),{...tracking,version:1}));
+  await assertFails(write(db(),{...tracking,version:2,jobKey:'other-job'}));
+  await assertFails(write(db('admin'),{...tracking,version:2,actorUid:'admin',values:{...values,status:'closed'}}));
+  await assertSucceeds(write(db('admin'),{...tracking,version:2,actorUid:'admin',values:{...values,boost_refund:'not_refunded'}}));
+  await assertFails(updateDoc(doc(db(),'cadenceJobFollowups',key,'history','1'),{values}));
+  await assertFails(deleteDoc(doc(db(),'cadenceJobFollowups',key)));
 });

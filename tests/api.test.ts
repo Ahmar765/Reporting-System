@@ -118,6 +118,15 @@ test('authenticated reporting, management, export and audit integration', async 
       assert.ok(!JSON.stringify(r.data).includes('token_hash'));
       assert.equal((await request('/bootstrap', other)).data.categories[0].name, 'Automation');
     });
+    await t.test('overview reporting totals and overdue lists exclude administrator accounts', async () => {
+      const overview = await request('/analytics?start=2026-10-01&end=2026-10-15', admin);
+      assert.equal(overview.status, 200);
+      assert.equal(overview.data.activeEmployees, 2);
+      assert.equal(overview.data.results.some((entry: { user: { id: number } }) => entry.user.id === 1), false);
+      const administratorOnly = await request('/analytics?start=2026-10-01&end=2026-10-15&user=1', admin);
+      assert.deepEqual(administratorOnly.data.results, []);
+      assert.equal(administratorOnly.data.activeEmployees, 0);
+    });
     await t.test('only admin can create employees with custom roles', async () => {
       const role = await request('/roles', admin, {
         name: 'Fixture Custom Role'
@@ -144,8 +153,29 @@ test('authenticated reporting, management, export and audit integration', async 
       created = r.data.id;
       assert.equal((await request('/users', admin, p)).status, 409);
     });
+    await t.test('only admins can remove an unused category, while categories referenced by metrics are protected', async () => {
+      const createdCategory = await request('/categories', admin, { name: 'Removable fixture category' });
+      assert.equal(createdCategory.status, 201);
+      const categoryId = createdCategory.data.id;
+      assert.equal((await request(`/categories/${categoryId}`, employee, undefined, 'DELETE')).status, 403);
+      assert.equal((await request(`/categories/${categoryId}`, admin, undefined, 'DELETE')).status, 200);
+      assert.equal((await request(`/categories/${categoryId}`, admin, undefined, 'DELETE')).status, 404);
+      assert.equal((await request('/categories/1', admin, undefined, 'DELETE')).status, 409);
+      assert.ok(all(db, "SELECT * FROM audit_logs WHERE action='categories.deleted' AND entity_id=?", String(categoryId)).length);
+    });
+    await t.test('admin category fields reach the employee bootstrap and persist with report activities', async () => {
+      const fields = [{ id: 'client-profile', label: 'Client profile', type: 'link' }];
+      assert.equal((await request('/categories/1/fields', employee, { fields }, 'PUT')).status, 403);
+      const builtin_fields = [{ id: 'linkedin.company', label: 'Client company', visible: true }, { id: 'linkedin.postLink', label: 'Post Link', visible: false }];
+      assert.equal((await request('/categories/1/fields', admin, { fields, builtin_fields }, 'PUT')).status, 200);
+      const categories = (await request('/bootstrap', employee)).data.categories;
+      assert.deepEqual(JSON.parse(categories[0].custom_fields), fields);
+      assert.deepEqual(JSON.parse(categories[0].field_overrides), { 'linkedin.company': { label: 'Client company', visible: true }, 'linkedin.postLink': { label: 'Post Link', visible: false } });
+      assert.deepEqual((await request('/category-inputs', employee)).data, categories);
+    });
     await t.test('multiple activity entries save as a draft and persist', async () => {
-      const body = reportBody(date, aid);
+      const body: any = reportBody(date, aid);
+      body.activities[0].custom_values = JSON.stringify({ 'client-profile': 'https://example.test/client' });
       body.activities.push({
         ...body.activities[0],
         assignment_id: null as unknown as number,
@@ -158,11 +188,25 @@ test('authenticated reporting, management, export and audit integration', async 
       version = r.data.version;
       assert.equal(r.data.activities.length, 2);
       assert.equal(r.data.status, 'draft');
+      const reportList = await request('/reports?start=' + date + '&end=' + date, admin);
+      assert.deepEqual(reportList.data.rows.find((row: { id: number }) => row.id === reportId).categories, [{ id: 1, name: 'LinkedIn' }]);
+      assert.equal((await request('/reports?start=' + date + '&end=' + date + '&submitted=1', admin)).data.total, 0);
       assert.equal((await request('/reports/' + reportId, employee)).data.activities[1].actual, 7);
+      assert.equal((await request('/reports/' + reportId, employee)).data.activities[0].custom_values, JSON.stringify({ 'client-profile': 'https://example.test/client' }));
     });
     await t.test('duplicates and stale writes are rejected with one report per date', async () => {
       assert.equal((await request('/reports', employee, reportBody(date, aid))).status, 409);
       assert.equal(all(db, 'SELECT * FROM reports WHERE user_id=2').length, 1);
+    });
+    await t.test('removing an input preserves its previously saved values without accepting invented inputs', async () => {
+      assert.equal((await request('/categories/1/fields', admin, { fields: [] }, 'PUT')).status, 200);
+      const current = (await request('/reports/' + reportId, employee)).data;
+      const saved = await request('/reports', employee, { ...current, submit: false });
+      assert.equal(saved.status, 200);
+      assert.equal(saved.data.activities[0].custom_values, JSON.stringify({ 'client-profile': 'https://example.test/client' }));
+      version = saved.data.version;
+      const forged = { ...saved.data, submit: false, activities: saved.data.activities.map((entry: Record<string, unknown>) => ({ ...entry, custom_values: JSON.stringify({ invented: 'value' }) })) };
+      assert.equal((await request('/reports', employee, forged)).status, 400);
     });
     await t.test('negative values, duplicate KPI entries and unassigned metrics are rejected', async () => {
       const b = reportBody(date, aid);
@@ -235,7 +279,7 @@ test('authenticated reporting, management, export and audit integration', async 
         ...saved.data,
         submit: true
       });
-      assert.equal(corrected.data.status, 'corrected');
+      assert.equal(corrected.data.status, 'submitted');
       assert.equal(corrected.data.employee_edit_open, 0);
       assert.equal(corrected.data.employee_edit_count, 1);
       assert.equal((await request('/reports/' + reportId + '/edit', employee, { version: corrected.data.version })).status, 409);

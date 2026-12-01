@@ -1,0 +1,47 @@
+/* Reduce excess vertical travel across the workspace while preserving the existing brand palette. */
+.page-topline { padding: 18px 0 14px; }
+.filterbar { gap: 10px; padding: 12px 14px; margin-bottom: 18px; }
+.section-intro { margin-bottom: 20px; }
+.panel { padding: 20px; margin-bottom: 16px; }
+.panel > h2 { margin-bottom: 10px; }
+.panel-heading { margin-bottom: 14px; }
+.field { gap: 5px; margin-bottom: 12px; }
+.form-grid { gap: 0 14px; }
+.metrics { gap: 12px; margin-bottom: 18px; }
+.metric { padding: 17px; }
+.metric > strong { margin: 10px 0 6px; }
+.dashboard-grid { gap: 16px; }
+.table-scroll { margin-left: -20px; margin-right: -20px; }
+th { padding: 10px 16px; }
+td { padding: 13px 16px; }
+.page-footer { margin-top: 22px; padding: 16px 0 20px; }
+button { min-height: 40px; }
+.icon-button { min-width: 40px; min-height: 40px; }
+.category-create-form { align-items: flex-end; }
+.category-create-form > .field { flex: 1 1 260px; max-width: 460px; margin: 0; }
+.category-create-form > button { flex: 0 0 auto; }
+.category-list { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+.category-item { display: grid; grid-template-columns: minmax(120px, 1fr) auto; align-items: center; gap: 8px 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.category-custom-fields { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: 8px; }
+.category-custom-fields > summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; list-style-position: inside; }
+.category-custom-fields > summary span { color: var(--muted); font-size: 13px; }
+.category-custom-fields-body { padding: 8px 4px 2px; }
+.category-field-row { align-items: flex-end; gap: 10px; margin: 6px 0; }
+.category-field-row > .field { flex: 1 1 220px; margin: 0; }
+.category-remove { min-height: 32px; padding: 4px 9px; font-size: 14px; }
+@media (max-width: 800px) {
+  .panel { padding: 16px; margin-bottom: 12px; }
+  .panel-heading { margin-bottom: 12px; }
+  .filterbar { margin-bottom: 14px; }
+  .section-intro { margin-bottom: 16px; }
+  .table-scroll { margin-left: -16px; margin-right: -16px; }
+}
+@media (max-width: 480px) {
+  .panel { padding: 14px; margin-bottom: 10px; }
+  .table-scroll { margin-left: -14px; margin-right: -14px; }
+  input, select, textarea { min-height: 44px; font-size: 16px; }
+  button { min-height: 44px; }
+  .icon-button { min-width: 44px; min-height: 44px; }
+  .section-intro { gap: 10px; }
+  .page-footer { margin-top: 16px; padding-bottom: 16px; }
+}

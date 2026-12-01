@@ -1,4 +1,4 @@
-import type { Row } from './query';
+import type { Row } from './query.js';
 
 // Presentation policy only. Authentication, authorization and stored audit records
 // continue to use the original administrator profile.

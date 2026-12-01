@@ -19,6 +19,20 @@ const bands = [{
   min: 0,
   label: 'Below Expectations'
 }];
+test('administrators have no required reports or overdue reporting days', async () => {
+  const db = await fixture();
+  try {
+    const admin = one(db, 'SELECT * FROM users WHERE id=1')!;
+    const employee = one(db, 'SELECT * FROM users WHERE id=2')!;
+    const instant = new Date('2026-10-15T19:00:00Z');
+    assert.equal(reportingStatus(db, admin, '2026-10-14', instant), 'not_required');
+    assert.equal(reportingStatus(db, employee, '2026-10-14', instant), 'overdue');
+    const overview = summary(db, admin, '2026-10-12', '2026-10-15', instant);
+    assert.equal(overview.workingDays, 0);
+    assert.deepEqual(overview.trend, []);
+    assert.equal(overview.completion, null);
+  } finally { db.close(); }
+});
 test('weighted scoring, caps, zero targets, missing data and rounding', () => {
   assert.equal(achievement(18, 20), 90);
   assert.equal(achievement(100, 20, 120), 120);

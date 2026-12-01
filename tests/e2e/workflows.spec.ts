@@ -1,5 +1,6 @@
-import { test, expect, type Page } from '@playwright/test';
-import { TEST_PASSWORD } from '../helpers.js';
+import { test, expect, type Page } from './fixtures';
+import { TEST_PASSWORD, reportBody } from '../helpers.js';
+import { localToday } from '../../server/domain.js';
 async function login(page: Page, email: string) {
   await page.goto('/');
   await page.getByLabel('Work email').fill(email);
@@ -23,21 +24,19 @@ test('employee drafts, submits and admin reviews a real persisted daily report',
     name: 'New daily report',
     exact: true
   }).click();
-  await page.getByRole('button', {
-    name: /Qualified outreach/
-  }).click();
+  await page.getByRole('button', { name: 'Custom activity', exact: true }).click();
+  const activity = page.locator('details.activity').first();
+  await activity.getByRole('group', { name: 'Activity category', exact: true }).getByRole('button', { name: 'Fiverr', exact: true }).click();
+  await activity.getByLabel('Activity name', { exact: true }).fill('Qualified outreach');
   await page.getByLabel('Actual quantity').fill('18');
   await page.locator('.activity .evidence-links input[type=url]').nth(0).fill('https://example.test/prospect-list');
   await page.getByRole('button', {
     name: 'Add link'
   }).click();
   await page.locator('.activity .evidence-links input[type=url]').nth(1).fill('https://example.test/campaign');
-  await page.getByLabel('Key achievements *', {
-    exact: true
-  }).fill('Fixture: qualified outreach completed');
-  await page.getByLabel('Plan for the next working day *', {
-    exact: true
-  }).fill('Fixture: follow up with prospects');
+  await expect(page.getByRole('heading',{name:'Reflect & plan',exact:true})).toHaveCount(0);
+  await expect(page.getByLabel('Key achievements *',{exact:true})).toHaveCount(0);
+  await expect(page.getByLabel('Plan for the next working day *',{exact:true})).toHaveCount(0);
   await page.locator('input[type=file]').setInputFiles([{
     name: 'fixture-leads.csv',
     mimeType: 'text/csv',
@@ -72,7 +71,7 @@ test('employee drafts, submits and admin reviews a real persisted daily report',
     exact: true
   }).click();
   await page.getByRole('button', {
-    name: /Open report .*Fixture Outreach/
+    name: 'Open report ' + localToday() + ' by Fixture Outreach', exact: true
   }).click();
   await expect(page.getByRole('link', { name: 'Open link 1' })).toHaveAttribute('href', 'https://example.test/prospect-list');
   await expect(page.getByRole('link', { name: 'Open link 2' })).toHaveAttribute('href', 'https://example.test/campaign');
@@ -96,11 +95,12 @@ test('employee drafts, submits and admin reviews a real persisted daily report',
     name: 'Northstar'
   })).toBeVisible();
   const reportData = page.locator('.report-upload-insights');
-  await reportData.getByLabel('Filter · Prospect').selectOption({ label: 'Northstar' });
+  const prospectFilter = reportData.getByRole('group', { name: 'Filter - Prospect', exact: true });
+  await prospectFilter.getByRole('button', { name: 'Northstar', exact: true }).click();
   await expect(reportData.locator('tbody tr')).toHaveCount(1);
   await expect(reportData.getByRole('cell', { name: 'Northstar' })).toBeVisible();
   await expect(reportData.getByRole('cell', { name: 'Orchard' })).toHaveCount(0);
-  await reportData.getByLabel('Filter · Prospect').selectOption('');
+  await prospectFilter.getByRole('button', { name: 'All Prospect', exact: true }).click();
   await expect(reportData.locator('tbody tr')).toHaveCount(2);
   await page.getByRole('button', {
     name: 'Team overview',
@@ -185,13 +185,8 @@ test('admin creates and deactivates an employee through the interface', async ({
     name: 'Team overview',
     exact: true
   }).click();
-  await page.getByRole('region', {
-    name: 'Report filters'
-  }).getByLabel('Employee', {
-    exact: true
-  }).selectOption({
-    label: 'Fixture UI Employee (inactive)'
-  });
+  const employeeFilter = page.getByRole('region', { name: 'Report filters' }).getByRole('group', { name: 'Employee', exact: true });
+  await employeeFilter.getByRole('button', { name: 'Fixture UI Employee (inactive)', exact: true }).click();
   await expect(page.getByRole('heading', {
     name: /Fixture UI Employee.*overview/
   })).toBeVisible();
@@ -199,6 +194,11 @@ test('admin creates and deactivates an employee through the interface', async ({
 test('mobile layouts, navigation, empty and error states remain usable', async ({
   page
 }) => {
+  // Own the record this scenario opens; another test's report is never a prerequisite.
+  const employee = await (await page.request.post('/api/auth/login', { data: { email: 'outreach@example.test', password: TEST_PASSWORD } })).json();
+  const created = await page.request.post('/api/reports', { headers: { 'x-csrf-token': employee.csrf }, data: { ...reportBody(localToday()), submit: true } });
+  expect(created.ok()).toBeTruthy();
+  await page.request.post('/api/auth/logout', { headers: { 'x-csrf-token': employee.csrf }, data: {} });
   await page.setViewportSize({
     width: 320,
     height: 740
@@ -257,6 +257,7 @@ test('mobile layouts, navigation, empty and error states remain usable', async (
       error: 'Fixture: service temporarily unavailable'
     })
   }));
+  await page.getByRole('button', { name: /^Filters/ }).click();
   await page.getByLabel('From', {
     exact: true
   }).fill('2026-10-02');

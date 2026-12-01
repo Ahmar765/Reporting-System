@@ -12,7 +12,7 @@ const chartFields = [...callingFields,
 ] as const;
 export type CallingColumn = typeof chartFields[number]['id'];
 export type CallingColumns = Record<CallingColumn, string[]>;
-export type CallingFilters = Partial<Record<CallingField, string | null>>;
+export type CallingFilters = Partial<Record<CallingField, string | null | (string | null)[]>>;
 export type CallingRow = { values: Record<string, unknown> };
 const clean = (value: unknown) => String(value ?? '').trim().replace(/\s+/g, ' ');
 const key = (value: unknown) => clean(value).toLowerCase();
@@ -36,7 +36,8 @@ function fieldValues(row: CallingRow, headers: string[]) {
 export function filterCallingRows<T extends CallingRow>(rows: T[], columns: CallingColumns, filters: CallingFilters): T[] {
   return rows.filter(row => callingFields.every(({ id }) => {
     const selected = filters[id];
-    return selected === undefined || fieldValues(row, columns[id]).some(value => key(value) === key(selected));
+    const values = selected === undefined ? [] : Array.isArray(selected) ? selected : [selected];
+    return !values.length || fieldValues(row, columns[id]).some(value => values.some(item => key(value) === key(item)));
   }));
 }
 export function callingValueCounts(rows: CallingRow[], columns: CallingColumns, field: CallingColumn) {

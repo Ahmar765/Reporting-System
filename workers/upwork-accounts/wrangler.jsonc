@@ -1,0 +1,10 @@
+{
+  "$schema":"../../.tools/cloudflare-cli/node_modules/wrangler/config-schema.json",
+  "name":"cadence-upwork-accounts",
+  "main":"index.mjs",
+  "compatibility_date":"2026-10-01",
+  "workers_dev":true,
+  "observability":{"enabled":false},
+  "durable_objects":{"bindings":[{"name":"STORE","class_name":"UpworkStore"}]},
+  "migrations":[{"tag":"v1","new_sqlite_classes":["UpworkStore"]}]
+}

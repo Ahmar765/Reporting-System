@@ -1,5 +1,9 @@
 # Firebase Spark deployment
 
+The Sales CRM extension was published to `cadence-53781` on 2026-10-19, including both Firebase Hosting and the CRM Firestore rules. That release used source hash `ca2035b63756b68cc540541dafdafd896922c9335948296da7d681b64038c165`. Post-deployment checks returned homepage 200, matching deployment manifest, calculation engine 200 and anonymous workspace access 403. Sign in and open **Sales CRM**; an administrator's first visit synchronizes the minimal sales roster. See `CRM.md` for the included features and CRM-specific permissions.
+
+The platform activity-status update was subsequently published on 2026-10-19. Upwork and Fiverr now have platform-specific choices, and all activity categories include Custom message. Hosting was updated; existing Firestore rules support the new activity fields. Live checks again passed (homepage 200, matching build, calculation engine 200, anonymous access 403). Existing cloud reports require no data rewrite; migration 009 updates the local database and the browser's in-memory projection while preserving evidence links. Refresh an open browser tab to load the new editor.
+
 The live deployment at **https://cadence-53781.web.app** uses **Firebase Hosting, Firebase Authentication (email/password), and Cloud Firestore**. It requires no local server, Cloud Functions, Cloud Run, Cloud Storage, Render account, or billing account.
 
 ## Build and publish
@@ -26,6 +30,26 @@ To provision the gateway, sign in to Cloudflare Wrangler and run `node scripts/d
 The gateway accepts requests only from the production Firebase Hosting origins, requires recent administrator reauthentication and an active employee target, applies a per-admin rate limit, and records the reset request before the password update. Revoking refresh tokens prevents new sessions; existing Firebase ID tokens may remain valid until their normal expiry (up to one hour).
 
 `npm run firebase:migrate:spark -- --account OWNER_EMAIL` previews the existing cloud database. For the final cutover, stop the old public preview with `npm run preview:stop`, then add `--apply`. The migration reads the latest Firestore snapshot, preserves report/file/revision/audit data, and imports existing Node scrypt password hashes into Firebase Authentication. A disposable account verifies the exact password format and is removed afterwards. The final Firestore import is atomic and checks that the source has not changed. It refuses to overwrite an existing Firebase-only workspace. The old cloud collections and local database remain available as historical backups; they are not kept in sync after cutover.
+
+## Daily report edits
+
+Daily report edits are allowed once after submission and only until the end of the following calendar day in the company's Asia/Karachi timezone. The shared edit policy and Firestore rules use the original submission time; resubmitting does not extend the window. Firebase rules enforce the cutoff against `request.time` and the immutable `firstSubmittedAt` server timestamp, including attachment changes and an edit already in progress. Resubmitting an edited report sets its status to `submitted` and closes the one-time edit; historical `corrected` records remain readable. Report cards and history show every distinct category recorded in their activities.
+
+## In-app mailbox
+
+The connection form asks only for the employee's full work email address and mailbox password. The gateway always derives the username from that address and uses `aibitsoft.com`, SMTP 465 and IMAP 993 with verified TLS. Client-provided server settings and usernames are ignored, including settings in older encrypted connections; each employee still uses their own mailbox password. Version 2 records encrypt the connection details together with the password, and version 1 ciphertext remains readable. The authenticated `/settings` endpoint returns only the current employee's non-secret connection settings, or `connected: false` for a mailbox that has not been connected. SMTP supports Exim multiline greetings and reports SMTP rejection codes promptly. A healthy gateway does not establish successful mailbox authentication; connect with valid mailbox credentials to verify that.
+
+Employees open **Mailbox** inside the reporting app and connect their own work email. The gateway uses IMAP over TLS on port 993 to read Inbox and Sent, and SMTP over TLS on port 465 to send plain-text messages. Mailbox passwords are tested against both servers, encrypted with AES-GCM in the Worker, and stored as ciphertext in each employee's private `cadenceMailboxes/{uid}` document. The encryption key exists only as the Cloudflare Worker secret `MAIL_CREDENTIAL_KEY`; do not replace it while employee mailbox records exist. `node scripts/deploy-mailbox.mjs` checks the deployed secret before creating one, so ordinary code deployments preserve existing connections. Employees enter their mailbox credentials only in the in-app connection form; never request or store them in chat.
+
+The mailbox supports threaded replies, incoming attachment downloads, and up to 10 outgoing attachments totalling 5 MB. Incoming messages up to 12 MB are parsed as MIME; oversized messages remain available in the company's existing webmail. Opening a message marks it read. After SMTP acceptance, the exact MIME message is appended to the IMAP Sent folder; a missing Sent folder is created. If saving the copy fails, the response still reports the successful send with a warning to avoid duplicate delivery. Sent is fetched newest first and refreshed after sending and every 30 seconds while its list is open.
+
+New-mail polling runs every 30 seconds while the reporting app is open. Unread counts and arrival notices are visible across pages. Initial unread mail establishes a baseline without playing old-message sounds. IMAP UID validity and the highest seen UID prevent repeated alerts. Sound is enabled explicitly through the Mailbox button and reactivated by user interaction when the browser requires it. These are in-app alerts, not push notifications when the app is closed.
+
+## Installable PWA
+
+The manifest, PNG/maskable icons and service worker support installing Aibit BD Reporting in a standalone window. The sidebar Install app action invokes the browser's native prompt when available and provides browser-specific instructions otherwise. Each built worker gets an app-build version, and updates wait for an explicit user action or for open windows to close; they do not forcibly reload an unfinished report or email.
+
+Only public static assets and the offline page are cached. Mail responses, attachments, API responses, requests with authorization headers and cross-origin requests are excluded. Offline navigation displays an offline screen; it does not queue email sends or report changes. Mail and report synchronization require an internet connection. Browser checks verify installability in a normal Chrome profile, icon dimensions and offline fallback.
 
 ## Runtime and permissions
 

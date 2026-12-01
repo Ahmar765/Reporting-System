@@ -8,7 +8,13 @@ service cloud.firestore {
     function own(owner) { return active() && me().row.id == owner; }
     function scope(owner) { return admin() || own(owner); }
     function stamp(d) { return d.actorUid == request.auth.uid && d.changedAt == request.time; }
-    function editable(r) { return r.report.status == 'draft' || r.report.status == 'correction_requested' && r.report.employee_edit_count == 1 && r.report.employee_edit_open == 1; }
+    // Company edit cutoff: midnight after the next calendar day in Asia/Karachi (UTC+5).
+    // Use the immutable server submission stamp, never a client-provided report date or clock.
+    function withinEditWindow(r) {
+      let submitted = r.firstSubmittedAt != null ? r.firstSubmittedAt : r.submittedAt;
+      return submitted is timestamp && request.time < (submitted + duration.value(5, 'h')).date() + duration.value(2, 'd') - duration.value(5, 'h');
+    }
+    function editable(r) { return r.report.status == 'draft' || r.report.status == 'correction_requested' && r.report.employee_edit_count == 1 && r.report.employee_edit_open == 1 && withinEditWindow(r); }
     function reportAfter(key) { return getAfter(/databases/$(database)/documents/cadenceReports/$(key)).data; }
     function reportBefore(key) { return get(/databases/$(database)/documents/cadenceReports/$(key)).data; }
     function validProfile(d, uid) {
@@ -84,6 +90,7 @@ service cloud.firestore {
     }
     function startEmployeeEdit(d, old) {
       return me().row.access == 'employee'
+        && withinEditWindow(old)
         && old.report.status in ['submitted','corrected','approved','correction_requested']
         && old.report.employee_edit_count == 0 && old.report.employee_edit_open == 0
         && d.report.employee_edit_count == 1 && d.report.employee_edit_open == 1
@@ -93,11 +100,11 @@ service cloud.firestore {
     }
     function saveEmployeeReport(d, old) {
       return editable(old) && d.report.employee_edit_count == old.report.employee_edit_count
-        && d.report.employee_edit_open == (d.report.status == 'corrected' ? 0 : old.report.employee_edit_open)
+        && d.report.employee_edit_open == (d.report.status == 'submitted' ? 0 : old.report.employee_edit_open)
         && (d.report == old.report && d.activities == old.activities
           || d.report.version == old.report.version + 1
             && (old.report.status == 'draft' && d.report.status in ['draft','submitted']
-              || old.report.status == 'correction_requested' && d.report.status in ['correction_requested','corrected']));
+              || old.report.status == 'correction_requested' && d.report.status in ['correction_requested','submitted']));
     }
     match /cadenceReports/{key} {
       allow get: if active() && (resource == null ? admin() || key.matches('^' + string(me().row.id) + '_[0-9]{4}-[0-9]{2}-[0-9]{2}$') : scope(resource.data.owner));
@@ -128,7 +135,7 @@ service cloud.firestore {
             && resource.data.report.status != 'draft'
             && (request.resource.data.report == resource.data.report
               || request.resource.data.report.version == resource.data.report.version + 1
-                && (request.resource.data.report.status == 'correction_requested' && (resource.data.report.employee_edit_count == 0 || resource.data.report.employee_edit_open == 1)
+                && (request.resource.data.report.status == 'correction_requested' && withinEditWindow(resource.data) && (resource.data.report.employee_edit_count == 0 || resource.data.report.employee_edit_open == 1)
                   || resource.data.report.status in ['submitted','corrected','approved'] && request.resource.data.report.status == 'approved'))
         );
       allow delete: if false;
@@ -148,6 +155,49 @@ service cloud.firestore {
           && request.resource.data.owner == reportAfter(key).owner
           && request.resource.data.version == reportAfter(key).report.version;
         allow update, delete: if false;
+      }
+    }
+    function validJobTracking(d,key) {
+      let r=reportBefore(d.reportKey);
+      let a=r.activities[d.index];
+      let c=get(/databases/$(database)/documents/cadenceConfig/main).data.tables.categories[d.categoryIndex];
+      let v=d.values;
+      return d.keys().hasOnly(['owner','reportKey','jobKey','index','categoryIndex','version','values','actorUid','changedAt'])
+        && d.index is int && d.index>=0 && d.index<r.activities.size()
+        && d.owner==r.owner && key==d.reportKey+'_'+d.jobKey
+        && d.jobKey==(a.get('job_key','')==''?'legacy-'+string(d.index):a.job_key)
+        && c.id==a.category_id && c.name.lower().matches('.*upwork.*|.*fiverr?.*')
+        && (admin()||me().category_ids.hasAny([c.id]))
+        && v.keys().hasOnly(['view','view_date','lead','meeting_date','status','status_message','boost_refund'])
+        && v.get('view','') in ['','yes','no'] && v.get('lead','') in ['','yes','no']
+        && v.get('view_date','').matches('^$|^[0-9]{4}-[0-9]{2}-[0-9]{2}$') && v.get('meeting_date','').matches('^$|^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && v.get('status',a.status) in (c.name.lower().matches('.*upwork.*')?['completed','in_progress','blocked','submitted','viewed','chat_open','closed','custom']:['completed','in_progress','blocked','chat_open','closed','custom'])
+        && v.get('status_message','') is string && v.get('status_message','').size()<=500
+        && (v.get('status',a.status)=='custom'?v.get('status_message',a.get('status_message','')).size()>0:v.get('status_message','')=='')
+        && v.boost_refund in ['','refunded','not_refunded'] && stamp(d)
+        && getAfter(/databases/$(database)/documents/cadenceJobFollowups/$(key)/history/$(string(d.version))).data.values==v;
+    }
+    match /cadenceJobFollowups/{key} {
+      allow get:if active() && (resource==null?admin()||key.matches('^'+string(me().row.id)+'_.*'):scope(resource.data.owner));
+      allow list:if scope(resource.data.owner);
+      allow create:if scope(request.resource.data.owner) && request.resource.data.version==1
+        && validJobTracking(request.resource.data,key)
+        && (own(request.resource.data.owner)&&me().row.access=='employee'||admin()&&request.resource.data.values.keys().hasOnly(['boost_refund']));
+      allow update:if scope(resource.data.owner) && request.resource.data.owner==resource.data.owner
+        && request.resource.data.reportKey==resource.data.reportKey && request.resource.data.jobKey==resource.data.jobKey
+        && request.resource.data.version==resource.data.version+1 && validJobTracking(request.resource.data,key)
+        && (own(resource.data.owner)&&me().row.access=='employee'||admin()&&request.resource.data.values.diff(resource.data.values).affectedKeys().hasOnly(['boost_refund']));
+      allow delete:if false;
+      match /history/{version} {
+        allow read:if scope(resource.data.owner);
+        allow create:if scope(request.resource.data.owner)
+          && request.resource.data.keys().hasOnly(['owner','version','values','actorUid','createdAt'])
+          && request.resource.data.actorUid==request.auth.uid && request.resource.data.createdAt==request.time
+          && version==string(request.resource.data.version)
+          && request.resource.data.values==getAfter(/databases/$(database)/documents/cadenceJobFollowups/$(key)).data.values
+          && request.resource.data.owner==getAfter(/databases/$(database)/documents/cadenceJobFollowups/$(key)).data.owner
+          && request.resource.data.version==getAfter(/databases/$(database)/documents/cadenceJobFollowups/$(key)).data.version;
+        allow update,delete:if false;
       }
     }
     match /cadenceFiles/{id} {
@@ -200,6 +250,115 @@ service cloud.firestore {
         && request.resource.data.recordedAt == request.time
         && (request.resource.data.actor_id == null || request.resource.data.actor_id == me().row.id);
       allow update, delete: if false;
+    }
+    // Sales permissions are independent of employee reporting access.
+    function crmRole() {
+      let saved = exists(/databases/$(database)/documents/cadenceCrmPeople/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/cadenceCrmPeople/$(request.auth.uid)).data.role : 'sales';
+      return me().row.access == 'admin' ? 'admin' : saved == 'admin' ? 'sales' : saved;
+    }
+    function crmManager() { return active() && crmRole() in ['admin','manager']; }
+    function crmRead(r) { return active() && (r.owner == null || r.owner == me().row.id || crmRole() != 'sales'); }
+    function crmWrite(r) {
+      let role = crmRole();
+      return active() && role != 'viewer' && (role != 'sales' || r.owner == null || r.owner == me().row.id);
+    }
+    function crmUpdateOwner(old, next) {
+      let role = crmRole();
+      return active() && role != 'viewer' && (role != 'sales' || next == me().row.id && (old == null || old == me().row.id));
+    }
+    function crmRecord(r, id) {
+      return r.keys().hasOnly(['id','kind','origin','name','email','phone','company','title','headline','website','linkedin','links','city','country','timezone','industry','degree','channel','source','followed','visited','project','value','heat','notes','whatsapp','stage','owner','version','created','updated','stageAt','lastContact','contacts','closeReason','archived','score','tier','segment','fit','seniority','market','why','nextStep','tasks','actorUid','changedAt'])
+        && r.id == id && r.kind in ['lead','prospect'] && r.name is string && r.name.size() > 0 && r.name.size() <= 120
+        && r.email is string && r.email.size() <= 200 && r.phone is string && r.phone.size() <= 50
+        && r.company is string && r.title is string && r.headline is string && r.headline.size() <= 500
+        && r.website is string && r.linkedin is string && r.links is list && r.links.size() <= 10
+        && r.city is string && r.country is string && r.timezone is string && r.industry is string
+        && r.degree in ['','1st','2nd','3rd'] && r.channel in ['LinkedIn','Facebook','Instagram','Search','Website','WhatsApp','Email','Referral','Event','Other']
+        && r.source is string && r.followed is string && r.visited is string && r.project is string && r.project.size() <= 500
+        && r.value is number && r.value >= 0 && r.value <= 1000000000000 && r.heat in ['Hot','Warm','Cold']
+        && r.notes is string && r.notes.size() <= 10000 && r.whatsapp is bool
+        && (r.kind == 'lead' && r.stage in ['New','Contacted','Proposal sent','Won','Lost']
+          || r.kind == 'prospect' && r.stage in ['New','Request sent','Connected','Messaged','Replied','Meeting booked','Closed'])
+        && (r.owner == null || r.owner is int && r.owner > 0) && r.version is int && r.version > 0
+        && r.created is string && r.updated is string && r.stageAt is string && (r.lastContact == null || r.lastContact is string)
+        && r.contacts is int && r.contacts >= 0 && r.closeReason is string && r.archived is bool
+        && r.score is int && r.score >= 0 && r.score <= 100 && r.tier in ['A','B','C','D']
+        && r.segment is string && r.fit is string && r.seniority is string && r.market is string
+        && r.why is list && r.why.size() <= 20 && r.nextStep is string && r.tasks is list && r.tasks.size() <= 100
+        && stamp(r);
+    }
+    match /cadenceCrmPeople/{uid} {
+      allow read: if active();
+      allow create, update: if admin() && request.resource.data.keys().hasOnly(['id','uid','name','active','role'])
+        && request.resource.data.uid == uid && request.resource.data.id == get(/databases/$(database)/documents/cadenceProfiles/$(uid)).data.row.id
+        && request.resource.data.name is string && request.resource.data.name.size() <= 120 && request.resource.data.active is bool
+        && request.resource.data.role in ['admin','manager','sales','viewer']
+        && (request.resource.data.role != 'admin' || get(/databases/$(database)/documents/cadenceProfiles/$(uid)).data.row.access == 'admin');
+      allow delete: if false;
+    }
+    match /cadenceCrmRecords/{id} {
+      allow get: if active() && (!exists(/databases/$(database)/documents/cadenceCrmRecords/$(id)) || crmRead(resource.data));
+      allow list: if active() && (resource.data.owner == me().row.id || resource.data.owner == null || crmRole() in ['admin','manager','viewer']);
+      allow create: if crmRecord(request.resource.data, id) && crmWrite(request.resource.data)
+        && request.resource.data.version == 1 && !request.resource.data.archived
+        && (crmManager() || request.resource.data.owner == me().row.id)
+        && existsAfter(/databases/$(database)/documents/cadenceCrmRecords/$(id)/events/1);
+      allow update: if crmRecord(request.resource.data, id) && crmUpdateOwner(resource.data.owner, request.resource.data.owner)
+        && request.resource.data.version == resource.data.version + 1
+        && request.resource.data.created == resource.data.created && request.resource.data.origin == resource.data.origin
+        && (resource.data.kind == request.resource.data.kind || resource.data.kind == 'prospect' && request.resource.data.kind == 'lead')
+        && (!resource.data.archived || admin())
+        && (admin() || request.resource.data.archived == resource.data.archived)
+        && existsAfter(/databases/$(database)/documents/cadenceCrmRecords/$(id)/events/$(string(request.resource.data.version)));
+      allow delete: if false;
+      match /events/{version} {
+        function parent() { return get(/databases/$(database)/documents/cadenceCrmRecords/$(id)).data; }
+        allow read: if crmRead(parent());
+        allow create: if request.resource.data.keys().hasOnly(['id','recordId','at','actor','actorUid','actorName','kind','text','changedAt'])
+          && request.resource.data.recordId == id && request.resource.data.actor == me().row.id
+          && request.resource.data.actorUid == request.auth.uid && request.resource.data.changedAt == request.time
+          && request.resource.data.actorName == me().row.name && request.resource.data.text is string && request.resource.data.text.size() <= 2000
+          && request.resource.data.at is string && request.resource.data.kind is string
+          && crmWrite(getAfter(/databases/$(database)/documents/cadenceCrmRecords/$(id)).data)
+          && version == string(getAfter(/databases/$(database)/documents/cadenceCrmRecords/$(id)).data.version);
+        allow update, delete: if false;
+      }
+    }
+    match /cadenceCrmSettings/main {
+      allow read: if active();
+      function valid(d) {
+        return d.keys().hasOnly(['version','note','updated','alerts','templates','actorUid','changedAt'])
+          && d.version is int && d.note is string && d.note.size() <= 200 && d.updated is string
+          && d.alerts is map && d.templates is list && d.templates.size() > 0 && d.templates.size() <= 40 && stamp(d);
+      }
+      allow create: if admin() && valid(request.resource.data) && request.resource.data.version == 1
+        && existsAfter(/databases/$(database)/documents/cadenceCrmSettings/main/history/1);
+      allow update: if admin() && valid(request.resource.data) && request.resource.data.version == resource.data.version + 1
+        && existsAfter(/databases/$(database)/documents/cadenceCrmSettings/main/history/$(string(request.resource.data.version)));
+      allow delete: if false;
+      match /history/{version} {
+        allow read: if crmManager();
+        allow create: if admin() && version == string(getAfter(/databases/$(database)/documents/cadenceCrmSettings/main).data.version)
+          && request.resource.data == getAfter(/databases/$(database)/documents/cadenceCrmSettings/main).data;
+        allow update, delete: if false;
+      }
+    }
+    // Mail credentials are AES-GCM ciphertext created by the mailbox Worker.
+    // Each employee can only get or update their own encrypted mailbox record.
+    match /cadenceMailboxes/{uid} {
+      function validMailbox(d) {
+        return d.keys().hasOnly(['email','iv','password','version'])
+          && d.email is string && d.email.size() <= 254 && d.email.matches('^[^ @<>]+@[^ @<>]+[.][^ @<>]+$')
+          && d.iv is string && d.iv.matches('^[A-Za-z0-9+/]{16}$')
+          && d.password is string && d.password.size() >= 24 && d.password.size() <= (d.version == 2 ? 8192 : 1400)
+          && d.password.matches('^[A-Za-z0-9+/]+={0,2}$')
+          && d.version in [1, 2];
+      }
+      allow get: if active() && request.auth.uid == uid;
+      allow list: if false;
+      allow create, update: if active() && request.auth.uid == uid && validMailbox(request.resource.data);
+      allow delete: if active() && request.auth.uid == uid;
     }
     // The previous server database and all unlisted paths stay private.
     match /{document=**} { allow read, write: if false; }

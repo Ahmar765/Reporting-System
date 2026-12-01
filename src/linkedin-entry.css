@@ -1,0 +1,30 @@
+.linkedin-entry { display: grid; gap: 22px; margin: 18px 0 10px; }
+.linkedin-entry-tabs { display: flex; flex-direction: row; overflow-x: auto; gap: 8px; margin: 0; padding: 0 0 2px; }
+.linkedin-entry-tabs button { flex: 0 0 auto; min-height: 44px; padding: 9px 13px; font-size: 15px; color: var(--muted); }
+.linkedin-entry-tabs button.selected { color: var(--deep); background: #e8f3f9; border-color: #c5e0ee; }
+.linkedin-entry-tabs button span { display: inline-flex; align-items: center; justify-content: center; min-width: 21px; height: 21px; padding: 0 5px; border-radius: 11px; background: #fff; font-size: 12px; }
+.linkedin-entry-section { min-width: 0; border: 1px solid var(--line); border-radius: 7px; padding: 16px; background: #fbfdfe; }
+.linkedin-entry-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 12px; }
+.linkedin-entry-heading h3 { color: var(--deep); font-size: 18px; }
+.linkedin-entry-heading p { margin-top: 3px; }
+.linkedin-entry-heading button, .linkedin-subheading button { flex: 0 0 auto; }
+.linkedin-entry-row { display: grid; grid-template-columns: minmax(120px,.8fr) minmax(220px,1.5fr) minmax(160px,1fr) auto; gap: 12px; align-items: end; }
+.linkedin-entry-row .field { margin: 0; }
+.linkedin-entry-row input { font-size: 15px; }
+.linkedin-entry-row + .linkedin-entry-row { margin-top: 10px; }
+.linkedin-entry-row > .icon-button { margin-bottom: 1px; color: var(--muted); }
+.linkedin-lead-card { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 12px; }
+.linkedin-lead-card:first-of-type { border-top: 0; padding-top: 0; margin-top: 0; }
+.linkedin-connections { background: #f2f8fb; border-radius: 6px; margin-top: 12px; padding: 12px; }
+.linkedin-subheading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; font-size: 15px; color: var(--deep); }
+.linkedin-connection-row { grid-template-columns: minmax(170px,1fr) minmax(240px,1.5fr) auto; }
+.linkedin-service-row { grid-template-columns: minmax(160px,1fr) minmax(240px,1.5fr) minmax(160px,1fr) auto; }
+@media (max-width: 760px) {
+  .linkedin-entry-row, .linkedin-connection-row, .linkedin-service-row { grid-template-columns: minmax(0,1fr); gap: 0; }
+  .linkedin-entry-row > .icon-button { justify-self: end; margin-top: -8px; }
+  .linkedin-entry-heading { align-items: flex-start; flex-direction: column; }
+  .linkedin-entry-heading button { width: 100%; }
+  .linkedin-entry { gap: 10px; margin: 10px 0 6px; }
+  .linkedin-entry-tabs { gap: 6px; }
+  .linkedin-entry-tabs button { min-height: 46px; padding: 8px 11px; }
+}

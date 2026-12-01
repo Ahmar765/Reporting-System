@@ -1,0 +1,23 @@
+.job-applications { min-width: 0; }
+.job-applications .filterbar { flex-wrap: wrap; }
+.job-applications .job-filterbar { flex-direction: column; align-items: stretch; gap: 10px; }
+.job-filterbar > .horizontal-filter { flex: 0 0 auto; }
+.job-date-filter-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
+.job-date-filter-row > .field { min-width: 0; margin: 0; }
+.job-applications [aria-pressed="true"] { background: var(--deep); color: white; }
+.job-table-scroll { overflow-x: auto; max-width: calc(100% + 48px); }
+.job-title { min-width: 220px; max-width: 300px; white-space: normal; overflow-wrap: anywhere; }
+.job-bid-action { position: sticky; left: 0; min-width: 144px; z-index: 1; background: var(--surface); }
+th.job-bid-action { z-index: 2; }
+.job-links { min-width: 200px; max-width: 280px; }
+.job-links a { display: block; overflow-wrap: anywhere; white-space: normal; margin-bottom: 8px; }
+.job-long-text { min-width: 140px; max-width: 280px; }
+.job-long-text p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.job-chart { height: 360px; width: 100%; min-width: 0; }
+.job-dialog { width: min(640px, calc(100% - 32px)); max-height: 90vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; padding: 24px; color: inherit; }
+.job-dialog::backdrop { background: #17271988; }
+.job-dialog h2, .job-dialog p { margin-bottom: 16px; }
+.job-dialog .inline { margin-top: 16px; }
+.job-graph .panel-heading .inline { flex-wrap: wrap; }
+@media(max-width:700px) { .job-date-filter-row { grid-template-columns: 1fr; } }
+@media(max-width:480px) { .job-applications .filterbar .field { width: 100%; min-width: 0; } .job-applications .job-table-scroll { max-width: calc(100% + 36px); } .job-chart { height: 280px; } }

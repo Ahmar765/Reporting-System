@@ -3,6 +3,9 @@ import PDFDocument from 'pdfkit';
 import { writeWorkbook } from './xlsx.js';
 import { DateTime } from './calendar.js';
 import type { summary } from './domain.js';
+import { UPWORK_FIELDS, upworkExportValues, upworkSummary } from '../shared/upwork-entry.js';
+import { activityStatusLabel } from '../shared/activity-status.js';
+import { isLinkedIn, linkedinEntrySummary } from '../shared/linkedin-entry.js';
 export const safeCell = (v: unknown) => {
   const text = String(v ?? '');
   return /^[\s\u0000-\u001f]*[=+\-@]/.test(text) ? "'" + text : text;
@@ -38,7 +41,7 @@ export async function download(req: Request, res: Response, results: Summary[]) 
     Status: req.query.status || 'All statuses'
   };
   let rows: unknown[][] = [];
-  if (dataset === 'activities') rows = [['Employee', 'Role', 'Date', 'Report status', 'Category', 'KPI / activity', 'Actual', 'Unit', 'Outcome', 'Minutes', 'Evidence', 'Notes'], ...results.flatMap(s => s.activities.map(a => [s.user.name, s.role_name, a.date, a.report_status, a.category, a.kpi_name || a.title, a.actual, a.unit, a.outcome, a.minutes, a.evidence, a.notes]))];
+  if (dataset === 'activities') rows = [['Employee', 'Role', 'Date', 'Report status', 'Category', 'KPI / activity', 'Activity status', 'Actual', 'Unit', 'Outcome', 'Minutes', 'Evidence', 'Notes', ...UPWORK_FIELDS.map(([, label]) => label)], ...results.flatMap(s => s.activities.map(a => [s.user.name, s.role_name, a.date, a.report_status, a.category, a.kpi_name || a.title, activityStatusLabel(a.status, a.status_message), a.actual, a.unit, a.outcome, a.minutes, a.evidence, a.notes, ...upworkExportValues(a.upwork_details)]))];
   if (dataset === 'kpis') rows = [['Employee', 'Role', 'KPI', 'Frequency', 'Effective start', 'Effective end', 'Period target', 'Actual', 'Unit', 'Achievement %', 'Evidence', 'Weight'], ...results.flatMap(s => s.kpis.map(k => [s.user.name, s.role_name, k.name, k.frequency, k.start_date, k.end_date, k.target, k.actual, k.unit, k.achievement, k.evidence, k.weight]))];
   if (dataset === 'summaries') rows = [['Employee', 'Role', 'Start', 'End', 'Working days', 'Reports', 'Completion %', 'Compliance %', 'Score', 'Rating', 'Achievement', 'Quality', 'Impact', 'Learning', 'Explanation'], ...results.map(s => [s.user.name, s.role_name, s.start, s.end, s.workingDays, s.submitted, s.completion, s.compliance, s.score, s.rating, s.components.achievement, s.components.quality, s.components.impact, s.components.learning, s.explanation])];
   res.setHeader('Content-Disposition', 'attachment; filename="cadence-' + dataset + '-' + start + '-' + end + '.' + format + '"');
@@ -97,7 +100,7 @@ export async function download(req: Request, res: Response, results: Summary[]) 
     for (const k of s.kpis) line(k.name + ' (' + k.unit + ')', 'Target ' + k.target.toFixed(2) + '; actual ' + (k.actual ?? 'not reported') + '; achievement ' + (k.achievement?.toFixed(2) ?? 'pending') + '%; ' + k.evidence + ' evidence; ' + k.frequency + ' assignment ' + k.assignedTarget + ' ' + k.unit + '; selected period target ' + k.target + '.');
     for (const r of s.reports) {
       line('Daily report · ' + r.date, r.status + '; submitted ' + (r.submitted_at ? DateTime.fromISO(r.submitted_at).setZone('Asia/Karachi').toFormat('dd LLL yyyy HH:mm ZZZZ') : 'not submitted'));
-      for (const a of s.activities.filter(a => a.report_id === r.id)) line(a.category + ' · ' + a.title, a.actual + ' ' + a.unit + '; ' + a.outcome + '; ' + a.description + '; ' + a.notes);
+      for (const a of s.activities.filter(a => a.report_id === r.id)) line(a.category + ' · ' + a.title, 'Status: ' + activityStatusLabel(a.status, a.status_message) + '; ' + a.actual + ' ' + a.unit + '; ' + a.outcome + '; ' + (isLinkedIn(a.category) ? linkedinEntrySummary(a.description) : a.description) + '; ' + a.notes + '; ' + upworkSummary(a.upwork_details));
       for (const field of ['achievements', 'blockers', 'missed_reason', 'lessons', 'suggestions', 'next_plan', 'assistance']) if (r[field]) line(field.replaceAll('_', ' '), r[field]);
     }
     for (const f of s.feedback) line('Manager feedback · ' + f.actor, f.comment + '\nImprovement plan: ' + f.improvement_plan);

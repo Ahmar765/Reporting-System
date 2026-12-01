@@ -12,6 +12,8 @@ import { uploadFile, removeFile, loadParsedRows } from './files';
 import { profile } from '../../server/validation';
 import type { Row } from '../../shared/query';
 import { resetEmployeePassword } from './account-admin';
+import { firebaseCrm } from './crm';
+import { firebaseJobApplications } from './job-applications';
 
 function friendly(error: unknown): Error {
   if (error instanceof ZodError) return Error(error.issues.map(i => `${i.path.join('.') || 'Input'}: ${i.message}`).join('; '));
@@ -34,6 +36,8 @@ export async function firebaseApi(path: string, body?: any, method = body === un
     if (path === '/auth/logout') { await signOut(auth); return { ok: true }; }
     if (path === '/auth/reset') { await sendPasswordResetEmail(auth, body.email); return { ok: true }; }
     if (!auth.currentUser) throw Error('Please sign in.');
+    if (path === '/crm' || path.startsWith('/crm/')) return await firebaseCrm(path, body, method);
+    if (path === '/job-applications' || path.startsWith('/job-applications/') || path.startsWith('/job-applications?') || path.startsWith('/admin/job-applications')) return await firebaseJobApplications(path,body,method);
     if (path === '/auth/password') {
       if (typeof body.password !== 'string' || body.password.length < 12 || body.password.length > 128) throw Error('Use a password with 12 to 128 characters.');
       await reauthenticateWithCredential(auth.currentUser, EmailAuthProvider.credential(auth.currentUser.email!, body.current));

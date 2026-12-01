@@ -3,7 +3,7 @@ import { Download, Bell, CheckCheck, FileSpreadsheet, FileText, Settings2 } from
 import { api, apiBlob, firebaseMode, timestamp, localDate, type Row } from './api';
 import { Field, Badge, Empty } from './components';
 import { PasswordForm } from './Passwords';
-import { displayAuditDetails } from '../shared/account-visibility';
+import CategoryInputFields from './CategoryInputFields';
 type Props = {
   data: Row;
   refresh: () => Promise<void>;
@@ -15,6 +15,7 @@ export function Settings({
   toast
 }: Props) {
   const [settings, setSettings] = useState(data.settings);
+  const [categoryName, setCategoryName] = useState('');
   const [error, setError] = useState('');
   const [leave, setLeave] = useState({
     user_id: data.users[0]?.id,
@@ -34,7 +35,34 @@ export function Settings({
     }
   };
   return <><div className="section-intro"><div><span className="eyebrow">WORKSPACE PREFERENCES</span><h1>Make the rhythm your own.</h1><p>Reporting rules, time off, reminders, and account security.</p></div><Settings2 size={30} /></div>{error && <div role="alert" className="error">{error}</div>}
- {admin && <><form className="panel" onSubmit={e => {
+ {admin && <><section className="panel"><div className="panel-heading"><div><h2>Reporting categories</h2><p>Add categories employees can use in daily reports. Configure the fields employees see for each category.</p></div></div><form className="inline category-create-form" onSubmit={async e => {
+        e.preventDefault();
+        const name = categoryName.trim();
+        if (!name) return;
+        if (data.categories.some((category: Row) => category.name.toLowerCase() === name.toLowerCase())) {
+          setError('That reporting category already exists.');
+          return;
+        }
+        setError('');
+        try {
+          await api('/categories', { name });
+          setCategoryName('');
+          await refresh();
+          toast('Reporting category added. Assign it to employees in Team members.');
+        } catch (e) {
+          setError((e as Error).message);
+        }
+      }}><Field label="New category name"><input required minLength={2} maxLength={120} value={categoryName} onChange={e => setCategoryName(e.target.value)} placeholder="e.g. Client outreach" /></Field><button className="primary">Add category</button></form><div className="category-list" aria-label="Current reporting categories">{data.categories.map((category: Row) => <div className="category-item" key={category.id}><span className="badge">{category.name}</span><button className="text-button danger category-remove" type="button" aria-label={'Remove ' + category.name} onClick={async () => {
+        if (!confirm(`Remove the “${category.name}” category? Categories used by saved reports or reporting metrics are protected.`)) return;
+        setError('');
+        try {
+          await api('/categories/' + category.id, undefined, 'DELETE');
+          await refresh();
+          toast('Reporting category removed.');
+        } catch (e) {
+          setError((e as Error).message);
+        }
+      }}>Remove</button></div>)}</div></section><CategoryInputFields categories={data.categories} refresh={refresh} toast={toast} /><form className="panel" onSubmit={e => {
         e.preventDefault();
         void submit('/settings', settings, 'PUT');
       }}><h2>Reporting & reminder settings</h2><div className="form-grid three"><Field label="Company timezone"><input required value={settings.timezone} onChange={e => setSettings({
@@ -137,16 +165,4 @@ export function Notifications({
           setError((e as Error).message);
         }
       }}><CheckCheck size={16} />Mark all as read</button></div>{error && <div className="error" role="alert">{error}</div>}<section className="panel">{rows === null ? <div className="skeleton" aria-busy="true"><div /></div> : rows.length ? rows.map(n => <article className={'notification ' + (!n.read_at ? 'unread' : '')} key={n.id}><Bell size={19} /><div><h2>{n.title}</h2><p>{n.message}</p><small>{timestamp(n.created_at, data.user.timezone)}{!firebaseMode && <> · Email: {n.email_status.replaceAll('_', ' ')}</>}{n.delivered_at ? ' · ' + timestamp(n.delivered_at, data.user.timezone) : ''}</small></div>{!n.read_at && <Badge status="new" />}</article>) : <Empty title="You’re all caught up" text="Reminders and review notifications will appear here when they’re due." />}</section></>;
-}
-export function Audit() {
-  const [result, setResult] = useState<Row | null>(null);
-  const [page, setPage] = useState(1);
-  const [error, setError] = useState('');
-  useEffect(() => {
-    api('/audit?page=' + page).then(setResult).catch(e => setError(e.message));
-  }, [page]);
-  return <><div className="section-intro"><div><span className="eyebrow">ACCOUNTABILITY, BUILT IN</span><h1>A clear record of change.</h1><p>Authentication, reporting, review, configuration, and export events.</p></div></div>{error && <div className="error" role="alert">{error}</div>}<section className="panel"><div className="table-scroll"><table><thead><tr><th>When</th><th>Actor</th><th>Action</th><th>Record</th><th>Details</th></tr></thead><tbody>{result?.rows.map((a: Row) => <tr key={a.id}><td>{timestamp(a.created_at)}</td><td>{displayAuditDetails(a.actor || 'System')}</td><td>{a.action}</td><td>{a.entity} #{a.entity_id}</td><td><details><summary>View change</summary><pre>{displayAuditDetails(JSON.stringify({
-                      before: a.before_json ? JSON.parse(a.before_json) : null,
-                      after: a.after_json ? JSON.parse(a.after_json) : null
-                    }, null, 2))}</pre></details></td></tr>)}</tbody></table></div><div className="pagination"><span>{result?.total || 0} events</span><button disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button><button disabled={!result || page * 30 >= result.total} onClick={() => setPage(page + 1)}>Next</button></div></section></>;
 }

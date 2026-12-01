@@ -1,0 +1,9 @@
+{
+  "$schema": "../../.tools/cloudflare-cli/node_modules/wrangler/config-schema.json",
+  "name": "aibit-reporting-mailbox",
+  "main": "index.mjs",
+  "compatibility_date": "2026-10-20",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "observability": { "enabled": false }
+}

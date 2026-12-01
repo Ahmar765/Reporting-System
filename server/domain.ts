@@ -39,6 +39,7 @@ export const deadlineAt = (date: string, time: string, zone: string) => DateTime
   zone
 }).toUTC().toISO()!;
 export function reportingStatus(db: DB, user: Row, date: string, instant = new Date()) {
+  if (user.access === 'admin') return 'not_required';
   if (!isWorking(db, user, date)) return 'not_required';
   const r = one(db, 'SELECT * FROM reports WHERE user_id=? AND date=?', user.id, date);
   const schedule = scheduleFor(db, user, date);
@@ -105,17 +106,19 @@ export function configFor(db: DB, user: Row, date: string): Row {
     bands: JSON.parse(c.bands)
   };
 }
-export function summary(db: DB, user: Row, start: string, end: string, instant = new Date(), categoryId?: number, status?: string, includeDaily = false) {
+export function summary(db: DB, user: Row, start: string, end: string, instant = new Date(), categoryId?: number | number[], status?: string | string[], includeDaily = false) {
+  const categoryIds = categoryId === undefined ? [] : Array.isArray(categoryId) ? categoryId : [categoryId];
+  const statuses = status === undefined ? [] : Array.isArray(status) ? status : [status];
   const today = localToday(user.timezone, instant);
-  const dates = days(start, end).filter(d => d <= today && isWorking(db, user, d));
+  const dates = days(start, end).filter(d => user.access !== 'admin' && d <= today && isWorking(db, user, d));
   const reports = all(db, 'SELECT * FROM reports WHERE user_id=? AND date BETWEEN ? AND ? ORDER BY date', user.id, start, end);
   const submitted = reports.filter(r => r.status !== 'draft');
-  const filteredReports = reports.filter(r => (!status || r.status === status || status === 'late' && reportingStatus(db, user, r.date, instant) === 'late') && (!categoryId || one(db, 'SELECT id FROM activities WHERE report_id=? AND category_id=?', r.id, categoryId)));
+  const filteredReports = reports.filter(r => (!statuses.length || statuses.includes(r.status) || statuses.includes('late') && reportingStatus(db, user, r.date, instant) === 'late') && (!categoryIds.length || categoryIds.some(category => one(db, 'SELECT id FROM activities WHERE report_id=? AND category_id=?', r.id, category))));
   const selected = filteredReports.filter(r => !['draft', 'correction_requested'].includes(r.status));
   const reportIds = new Set(selected.map(r => r.id));
-  const activities = all(db, 'SELECT a.*,r.date,r.user_id,r.status AS report_status,t.kpi_id,k.name AS kpi_name,k.kind,k.aggregation,c.name AS category FROM activities a JOIN reports r ON r.id=a.report_id JOIN categories c ON c.id=a.category_id LEFT JOIN assignments t ON t.id=a.assignment_id LEFT JOIN kpis k ON k.id=t.kpi_id WHERE r.user_id=? AND r.date BETWEEN ? AND ? ORDER BY r.date,a.id', user.id, start, end).filter(a => reportIds.has(a.report_id) && (!categoryId || a.category_id === categoryId));
+  const activities = all(db, 'SELECT a.*,r.date,r.user_id,r.status AS report_status,t.kpi_id,k.name AS kpi_name,k.kind,k.aggregation,c.name AS category FROM activities a JOIN reports r ON r.id=a.report_id JOIN categories c ON c.id=a.category_id LEFT JOIN assignments t ON t.id=a.assignment_id LEFT JOIN kpis k ON k.id=t.kpi_id WHERE r.user_id=? AND r.date BETWEEN ? AND ? ORDER BY r.date,a.id', user.id, start, end).filter(a => reportIds.has(a.report_id) && (!categoryIds.length || categoryIds.includes(a.category_id)));
   const config = configFor(db, user, start);
-  const assignments = all(db, 'SELECT t.*,k.name,k.unit,k.kind,k.category_id,k.aggregation FROM assignments t JOIN kpis k ON k.id=t.kpi_id WHERE t.user_id=? AND t.start_date<=? AND (t.end_date IS NULL OR t.end_date>=?)', user.id, end, start).filter(a => !categoryId || a.category_id === categoryId);
+  const assignments = all(db, 'SELECT t.*,k.name,k.unit,k.kind,k.category_id,k.aggregation FROM assignments t JOIN kpis k ON k.id=t.kpi_id WHERE t.user_id=? AND t.start_date<=? AND (t.end_date IS NULL OR t.end_date>=?)', user.id, end, start).filter(a => !categoryIds.length || categoryIds.includes(a.category_id));
   const kpis: Row[] = assignments.map(a => {
     const entries = activities.filter(x => x.assignment_id === a.id);
     const targetEnd = end < today ? end : today;

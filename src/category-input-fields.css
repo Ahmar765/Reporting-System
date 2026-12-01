@@ -1,0 +1,13 @@
+.input-field-controls { border: 0; margin: 0; padding: 0; min-width: 0; }
+.category-input-add { align-items: flex-end; margin: 14px 0; }
+.category-input-add .field { flex: 1 1 190px; margin: 0; }
+.category-input-settings td { padding-top: 7px; padding-bottom: 7px; }
+.category-input-settings td:first-child { width: 55%; }
+.category-input-settings .table-scroll { max-height: 370px; overflow: auto; }
+.category-input-settings th { position: sticky; top: 0; z-index: 1; background: var(--surface); }
+.category-input-settings td input { min-width: 160px; }
+.category-input-settings .removed-input { opacity: .7; }
+.input-field-actions { margin-top: 12px; }
+.input-type-pills .filter-select { margin: 0; }
+.input-type-pills .filter-select-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.input-type-pills .filter-pill { padding: 6px 10px; white-space: nowrap; }

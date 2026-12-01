@@ -1,0 +1,78 @@
+import { test, expect } from './fixtures';
+import { TEST_PASSWORD } from '../helpers';
+
+test('admin manages existing inputs and employees see and save new text, link and file inputs', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const login = async (email: string) => {
+    await page.goto('/');
+    await page.getByLabel('Work email').fill(email);
+    await page.getByLabel('Password', { exact: true }).fill(TEST_PASSWORD);
+    await page.getByRole('button', { name: 'Sign in to workspace' }).click();
+    await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+  };
+  await login('admin@example.test');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const manager = page.locator('.category-input-settings');
+  const chooseUpwork = async () => {
+    const picker = manager.locator('.filter-select-details');
+    if (await picker.count()) await picker.locator('summary').click();
+    await manager.getByRole('button', { name: 'Upwork', exact: true }).click();
+    if (await picker.count()) await picker.locator('summary').click();
+  };
+  await chooseUpwork();
+  await expect(manager.locator('select')).toHaveCount(0);
+  await expect(manager.getByRole('textbox', { name: 'Job Post Link field label', exact: true })).toBeVisible();
+  await manager.getByRole('textbox', { name: 'Job Post Title field label', exact: true }).fill('Project heading');
+  await manager.getByRole('button', { name: 'Save input changes', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('Input fields saved');
+  await manager.getByRole('button', { name: 'Remove input Country', exact: true }).click();
+  await expect(manager.getByRole('button', { name: 'Remove input Country', exact: true })).toHaveCount(0);
+  for (const [name, type] of [['Client reference', 'text'], ['Client website', 'link'], ['Proposal attachment', 'file']]) {
+    await manager.getByLabel('New input field name', { exact: true }).fill(name);
+    await manager.getByRole('group', { name: 'Input type', exact: true }).getByRole('button', { name: type === 'file' ? 'File upload' : type === 'link' ? 'Link' : 'Text', exact: true }).click();
+    await manager.getByRole('button', { name: 'Add input field', exact: true }).click();
+    await expect(manager.getByLabel('New input field name', { exact: true })).toHaveValue('');
+    await expect(manager.getByRole('textbox', { name: name + ' field label', exact: true })).toBeVisible();
+  }
+  await page.reload();
+  await chooseUpwork();
+  await expect(manager.getByRole('textbox', { name: 'Project heading field label', exact: true })).toBeVisible();
+  await expect(manager.getByRole('textbox', { name: 'Client reference field label', exact: true })).toBeVisible();
+  await manager.screenshot({ path: 'test-results/input-fields-settings.png' });
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await login('outreach@example.test');
+  await page.getByRole('button', { name: 'New daily report', exact: true }).click();
+  await page.getByLabel('Working date', { exact: true }).fill('2026-10-14');
+  await page.getByRole('button', { name: 'Custom activity', exact: true }).click();
+  const activity = page.locator('details.activity').first();
+  await activity.getByRole('button', { name: 'Upwork', exact: true }).click();
+  await expect(activity.getByLabel('Project heading', { exact: true })).toBeVisible();
+  await expect(activity.getByLabel('Country', { exact: true })).toHaveCount(0);
+  await expect(activity.locator('select')).toHaveCount(0);
+  await activity.getByRole('group', { name: 'Payment model', exact: true }).getByRole('button', { name: 'Fixed payment', exact: true }).click();
+  await activity.getByRole('group', { name: 'View', exact: true }).getByRole('button', { name: 'Yes', exact: true }).click();
+  await activity.getByRole('group', { name: 'Lead', exact: true }).getByRole('button', { name: 'No', exact: true }).click();
+  await activity.getByRole('group', { name: 'Status', exact: true }).getByRole('button', { name: 'Custom message', exact: true }).click();
+  await activity.getByLabel('Custom status message', { exact: true }).fill('Waiting for the client');
+  await activity.getByLabel('Project heading', { exact: true }).fill('Build a reporting dashboard');
+  await activity.getByLabel('Client reference', { exact: true }).fill('Client 42');
+  await activity.getByLabel('Client website', { exact: true }).fill('https://example.test/client');
+  await activity.locator('.category-activity-fields input[type=file]').setInputFiles({ name: 'proposal.txt', mimeType: 'text/plain', buffer: Buffer.from('Proposal details') });
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('Draft and attachments saved');
+  await page.getByRole('button', { name: 'Daily reports', exact: true }).click();
+  await page.getByLabel('From', { exact: true }).fill('2026-10-01');
+  await page.getByRole('button', { name: '2026-10-14', exact: true }).click();
+  await page.reload();
+  await expect(activity.getByLabel('Project heading', { exact: true })).toHaveValue('Build a reporting dashboard');
+  await expect(activity.getByLabel('Client reference', { exact: true })).toHaveValue('Client 42');
+  await expect(activity.getByLabel('Client website', { exact: true })).toHaveValue('https://example.test/client');
+  await expect(activity.getByRole('group', { name: 'Payment model', exact: true }).getByRole('button', { name: 'Fixed payment', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(activity.getByRole('group', { name: 'View', exact: true }).getByRole('button', { name: 'Yes', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(activity.getByRole('group', { name: 'Lead', exact: true }).getByRole('button', { name: 'No', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(activity.getByLabel('Custom status message', { exact: true })).toHaveValue('Waiting for the client');
+  await expect(activity.locator('.category-activity-fields')).toContainText('proposal.txt');
+  await activity.screenshot({ path: 'test-results/input-fields-employee.png' });
+  expect(errors).toEqual([]);
+});

@@ -1,0 +1,43 @@
+:root {
+  color: #243746;
+  background: #f5f8fa;
+  --green: #347eaa;
+  --deep: #24668f;
+  --muted: #647985;
+  --line: #dce6eb;
+  --surface: #fff;
+  --accent: #64bf72;
+  --danger: #a73535;
+}
+
+body { color: #243746; background: #f5f8fa; }
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible { outline-color: #55a5d2; }
+.primary:hover { background: #245f82; }
+.brand { color: #24668f; letter-spacing: 0; gap: 9px; }
+.brand-logo { display: block; width: 38px; height: 38px; object-fit: contain; flex: 0 0 auto; }
+.brand-wordmark { font-size: 18px; line-height: 1.15; letter-spacing: -.45px; white-space: nowrap; }
+.brand-dot { display: none; }
+.sidebar { background: #fff; border-right-color: #dce6eb; }
+.sidebar nav button.active { background: #e8f3f9; color: #24668f; }
+.sidebar nav button:hover { background: #f0f7fa; }
+.nav-active-dot { background: #62b96f; }
+.topbar { background: rgba(255,255,255,.96); }
+.avatar { background: #e8f3f9; color: #24668f; }
+.tabs .selected { border-bottom-color: #347eaa; color: #24668f; }
+.checks input { accent-color: #347eaa; }
+.progress i { background: #62b96f; }
+.badge.active,.badge.complete,.badge.approved,.badge.corrected,.badge.submitted { background: #e9f6ec; color: #347d45; border-color: #d4ebd9; }
+.login-story { background: #eaf4f8; }
+.login-story > .eyebrow { color: #397ca1; }
+.login-story > p { color: #5e7b8b; }
+.login-art > div { background: #8fc9e3; }
+.login-art > div:nth-child(2) { background: #74b8d9; }
+.login-art > div:nth-child(3) { background: #5ca5cb; }
+.login-art > div:nth-child(4) { background: #4890ba; }
+.login-art > div:nth-child(5) { background: #347eaa; }
+.login-art > div:nth-child(6) { background: #24668f; }
+.login-art b { color: #39834c; }
+@media (max-width: 480px) {
+  .brand-logo { width: 34px; height: 34px; }
+  .brand-wordmark { font-size: 18px; }
+}

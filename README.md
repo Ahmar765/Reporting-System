@@ -1,5 +1,7 @@
 # Cadence - BD Team Reporting & Performance Analytics
 
+The **Sales CRM** workspace adds lead and prospect management, follow-up tasks, imports, contact templates, permissions, alerts and sales analytics. See [CRM.md](CRM.md) for workflows, storage, limits and verification. Calculator integration, proposals, NDAs and pricing are excluded from this extension.
+
 The cloud version is live at **https://cadence-53781.web.app**, using **Firebase Hosting + Firebase Authentication + Firestore on the free Spark plan**. It runs independently of this computer. See [DEPLOYMENT.md](DEPLOYMENT.md) for the Firebase build, migration, permissions, and free-plan limits. Use `npm run build:firebase` for Hosting; `npm run build` retains the original local/server version described below.
 
 The Firebase version preserves daily reports, reviews, versioned targets and scoring, private attachments, parsed spreadsheet insights, reflections, and CSV/XLSX/PDF downloads. Reminders are refreshed when the workspace is opened; unattended scheduling and SMTP reminders are unavailable. Firebase Authentication manages browser sign-in persistence and passwords.
@@ -21,6 +23,16 @@ This section describes the original local/server implementation. The current clo
 The authorization boundary is the server. Every protected request requires an active user and valid session; every employee-scoped operation checks ownership. SQLite has no row-level security, so access is enforced in the API/repository boundary and explicitly tested with direct requests. The database file must never be exposed by the web server.
 
 Official references: [Node SQLite](https://nodejs.org/download/release/latest-v24.x/docs/api/sqlite.html), [Express production security](https://expressjs.com/en/advanced/best-practice-security/).
+
+## Workspace experience
+
+- **Page search:** press **Ctrl+K** (Windows/Linux) or **Cmd+K** (Mac), or use the search button in the header. Search available pages, move with the arrow keys, and press Enter to open. Results respect workspace roles; navigation retains the unsaved-report confirmation.
+- **Focused mobile overview:** filters start collapsed on phones. Open **Filters** to adjust the period and selections; the date summary and selected-filter count stay visible when closed. **Clear filters** resets category, status, employee and role while retaining the date range.
+- **Actionable overview:** the dashboard links to overdue reports, submitted reports or active team members using the selected period's results. Employees can start a daily report directly from the overview.
+- **Keyboard access:** mobile navigation traps focus, supports Escape, and restores focus to the menu button. Password visibility is available on the sign-in form.
+- **On-demand pages:** report editing, charts, mailbox and management code load when needed. Public sign-in defers these pages and the mailbox's Firebase client.
+
+The GitHub Actions quality workflow runs lint, unit/API tests, a production build (including TypeScript checks), and Chromium browser tests on pushes and pull requests. Failed browser runs retain reports and traces for seven days.
 
 ## Local setup
 
@@ -54,12 +66,14 @@ Environment variables are documented in **.env.example**. The default database i
 1. Sign in with the administrator you created. In **Team members**, create each employee, assign a job role, relevant categories, schedule, timezone, daily deadline, and notification preferences. Share initial credentials through your organization's secure channel. Employees can change their passwords in Settings.
 2. In **Targets & KPIs**, use the metric library or create custom definitions with a category, unit, and scoring component. Assign individual daily, weekly, or monthly targets, effective dates, weights, and optional minimum quality thresholds. Two employees in the same role may have different assignments. Archiving a definition prevents new assignments; ending a target changes its effective interval while retaining history.
 3. Employees create a daily report on a scheduled working date, add assigned KPI entries or custom activities, enter explicit quantities, outcomes, descriptions, time, evidence links, and reflections. Each KPI is entered once per report. Custom activities do not silently become scored KPIs.
-4. **Save draft** retains a report on the server. **Submit report** validates required achievements, at least one activity, and a next-day plan, then locks the report. The UI warns before leaving unsaved edits. Drafts and corrections use optimistic version checks to prevent another tab from overwriting changes.
+4. **Save draft** retains a report on the server. **Submit report** requires at least one valid activity, then locks the report. The daily report no longer includes the Reflect & plan form; existing reflection text remains saved in historical reports. The UI warns before leaving unsaved edits. Drafts and corrections use optimistic version checks to prevent another tab from overwriting changes.
 5. Administrators open reports to comment, record quality/learning evidence, request corrections, or approve. Only a correction-requested report can be edited after submission. Every revision and transition is retained. The first submission timestamp remains the compliance reference after a correction.
 6. The dashboard and **Weekly & monthly** views calculate summaries from submitted records. Choose This week, This month, Previous month, or explicit dates. Open an employee for KPI results, supporting components, daily trends, feedback, blockers, comparisons, and a period reflection. Employees only receive their own data.
 7. **Reports & exports** downloads scoped activities, KPI results, or employee summaries as CSV/XLSX, or a detailed daily/weekly/monthly/team PDF using the same selected date/employee/role/category/status filters.
 
 ## Evidence links and uploaded file insights
+
+Activity status follows the selected category. Upwork provides Submitted, Viewed, Chat open and Closed; Fiverr provides Chat open and Closed. Every category also offers Custom message, which opens a text field of up to 500 characters. Statuses and custom messages are retained in saved reports, revisions, administrator views, and CSV/XLSX/PDF activity exports. Older reports keep their original statuses.
 
 - Each activity in a daily report can have multiple HTTP(S) evidence/task links. Links are saved with the activity and included in the report’s revision history.
 - Employees may attach up to 10 files per report, at 5 MB each. CSV and XLSX files are parsed into structured rows; XLSX imports the first worksheet and reads stored cell values without evaluating formulas. Imports are limited to 10,000 rows and 50 columns per file. DOC/DOCX, PDF, TXT, PPT/PPTX, legacy XLS, and ODS can be kept as downloadable attachments; those formats are not parsed into chart data.
@@ -115,12 +129,13 @@ Exports reapply server permissions and filters. CSV uses UTF-8 BOM and quotes ev
 npm run lint
 npm run typecheck
 npm test
+npm run test:mail
 npm run build
 npx playwright install chromium
 npm run test:e2e
 ~~~
 
-Playwright starts an in-memory fixture server inside global setup on port **3110** and closes it in teardown. It never uses the company database. Fixture records are labeled Fixture and use example.test addresses. Tests cover ownership/CSRF, admin lifecycle, multi-entry drafts, submission/correction/approval, duplicates/concurrency, historical target versions, missing/zero data, quality gates, schedules/leave/holidays, period boundaries, reminders/deduplication, immutable audits, overrides, formula protection, workbook parsing, and PDF signatures. Browser tests exercise actual login/report/review/account flows and mobile navigation, overflow, empty/error states. **PLAYWRIGHT_CHROMIUM_EXECUTABLE** can select an existing Chromium binary when browser downloads are unavailable.
+Playwright starts an in-memory fixture server inside global setup on port **3111** and closes it in teardown. Each browser scenario resets an isolated in-memory company, so reports, users and settings cannot leak between tests. It never uses the company database. Fixture records are labeled Fixture and use example.test addresses. Tests cover ownership/CSRF, admin lifecycle, multi-entry drafts, submission/correction/approval, duplicates/concurrency, historical target versions, missing/zero data, quality gates, schedules/leave/holidays, period boundaries, reminders/deduplication, immutable audits, overrides, formula protection, workbook parsing, and PDF signatures. Browser tests exercise actual login/report/review/account flows and mobile navigation, overflow, empty/error states. **PLAYWRIGHT_CHROMIUM_EXECUTABLE** can select an existing Chromium binary when browser downloads are unavailable.
 
 This environment blocked registry downloads. Compatible local package copies were used, nested versions reconciled, and npm produced the portable shrinkwrap lock. The project has no dependency on those other projects. A fresh registry installation and a current online vulnerability audit require network access and were not verified here. See **QA_REPORT.md** for the final executed results and remaining verification limits.
 
@@ -138,6 +153,18 @@ For the no-billing deployment to **Render Free + Firebase Firestore**, see [DEPL
 8. Before rolling out broadly, configure real employee schedules and metrics, calibrate role scoring weights, check SMTP delivery with your provider, and run an organization-specific acceptance review. No public deployment, provider delivery, SSO, or MFA is claimed by this repository.
 
 ## Project map
+
+Selecting Upwork in a daily-report activity shows Job Post Link, Job Post Title, Rate($), Profile, Boost, Connects, Country, Cover Letter, View, View Date, Lead, Meeting Date and Comments. Details are saved with each activity, visible in administrator report review, and included in activity CSV/XLSX/PDF exports. Boost and Connects accept whole numbers; View and Lead use Yes/No choices. Fields can be left blank when unknown.
+
+For Upwork, this form replaces the generic activity fields and evidence links; category and the platform status dropdown remain available. The job title supplies the saved activity title. Fiverr and other categories keep their standard activity form.
+
+Each Upwork job has a Payment model dropdown with Fixed payment and Hourly payment. Use Add another Upwork job to add independent job links, titles, rates, statuses and proposal details within the same daily report. Repeated jobs are separate activity entries, with no new report or duplicate KPI assignment required. Existing saved jobs remain readable with an unselected payment model.
+
+Administrators can use Job applications to review saved Upwork/Fiverr entries in one table, filter by working date, platform, employee, report state or application status, search jobs and open the original report. Applied date uses the report's working date. Drafts are labelled, and unavailable Fiverr fields show a dash. The Graph view offers bar/line charts grouped by applied date, employee, platform, status or boost usage. Charts count one saved activity per job, using every filtered entry across table pages.
+
+Employees assigned Upwork or Fiverr also see this page, scoped to their own entries in their currently assigned platform categories. Update follow-up changes only View, View Date, Lead, Meeting Date and Status (with custom messages). Boost shows its recorded number; its refund popup offers Refunded and Not refunded. Employees can update their own refund state; administrators can update refund state only. Follow-ups are stored separately with version checks and immutable history, so submitted reports stay locked. The open page refreshes every 30 seconds and when the window regains focus.
+
+The employee sidebar labels the page My bids. Its Update bid action appears at the start of each row beside the job title and stays visible while scrolling across the table. Administrators retain the Job applications page and see saved employee follow-up changes.
 
 - **src/**: application shell, dashboard, reporting editor/history, management, settings/exports/notifications/audit UI.
 - **server/app.ts**: protected API and workflow transitions.

@@ -2,13 +2,16 @@
 import { z } from 'zod/v4';
 import { settings, localToday, isWorking, summary, days, reportingStatus } from '../../server/domain';
 import { notificationSqlFilter } from '../../server/notification-policy';
-import { canChangeReport, canStartReportEdit } from '../../server/report-edit-policy';
+import { canChangeReport, canStartReportEdit, reportEditExpired } from '../../server/report-edit-policy';
 import { isRecoveryAdministrator } from '../../shared/account-visibility';
-import { date, id, profile, reportInput, clock, zone, text } from '../../server/validation';
+import { allowedActivityStatus } from '../../shared/activity-status';
+import { jobApplications, visibleJobs, canUseJobPage, followupValues } from '../../shared/job-applications';
+import { date, id, profile, reportInput, jobFollowupInput, clock, zone, text } from '../../server/validation';
 import { all, one, exec, now, transaction, audit, type DB } from './database';
 import type { Row } from '../../shared/query';
 import { publicUser, type ClientRequest, type ClientRouter, fail } from './router';
 const hashPassword = async (_password: string) => 'managed-by-firebase-auth';
+function queryValues(value: unknown): string[] { return value == null || value === '' ? [] : String(value).split(',').map(part => part.trim()).filter(Boolean); }
 export function registerReportingRoutes(app: ClientRouter, db: DB) {
   const admin = (req: ClientRequest) => {
     if (req.user.access !== 'admin') fail(403, 'Administrator access required.');
@@ -24,8 +27,9 @@ export function registerReportingRoutes(app: ClientRouter, db: DB) {
     scope(req, r.user_id);
     return r;
   };
-  const activitiesFor = (reportId: number) => all(db, 'SELECT * FROM activities WHERE report_id=?', reportId).map(a => ({
+  const activitiesFor = (reportId: number) => all(db, 'SELECT * FROM activities WHERE report_id=? ORDER BY id', reportId).map((a,index):Row => ({
     ...a,
+    job_key:a.job_key||`legacy-${index}`,
     links: all(db, 'SELECT url FROM activity_links WHERE activity_id=? ORDER BY id', a.id).map(x => x.url)
   }));
   const fileMetadata = (reportId: number) => all(db, 'SELECT id,report_id,user_id,original_name,extension,mime_type,byte_size,sheet_name,columns_json,row_count,created_at FROM report_files WHERE report_id=? ORDER BY created_at,id', reportId).map(f => ({
@@ -159,6 +163,37 @@ export function registerReportingRoutes(app: ClientRouter, db: DB) {
       id: Number(r.lastInsertRowid)
     });
   });
+  app.delete('/api/categories/:id', (req, res) => {
+    admin(req);
+    const categoryId = id.parse(req.params.id);
+    const category = one(db, 'SELECT * FROM categories WHERE id=?', categoryId);
+    if (!category) fail(404, 'Reporting category not found.');
+    if (one(db, 'SELECT id FROM activities WHERE category_id=? LIMIT 1', categoryId)) fail(409, 'This category is used by saved reports and cannot be removed.');
+    if (one(db, 'SELECT id FROM kpis WHERE category_id=? LIMIT 1', categoryId)) fail(409, 'This category is used by reporting metrics and cannot be removed.');
+    transaction(db, () => {
+      exec(db, 'DELETE FROM user_categories WHERE category_id=?', categoryId);
+      exec(db, 'DELETE FROM categories WHERE id=?', categoryId);
+      audit(db, req.user.id, 'categories.deleted', 'category', categoryId, category, null);
+    });
+    res.json({ ok: true, deleted: true });
+  });
+  app.get('/api/category-inputs', (req, res) => {
+    res.json(req.user.access === 'admin' ? all(db, 'SELECT * FROM categories') : all(db, 'SELECT c.* FROM categories c JOIN user_categories uc ON uc.category_id=c.id WHERE uc.user_id=?', req.user.id));
+  });
+  app.put('/api/categories/:id/fields', (req, res) => {
+    admin(req);
+    const categoryId = id.parse(req.params.id);
+    const fields = z.array(z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/), label: z.string().trim().min(1).max(80), type: z.enum(['text','link','file']) }).strict()).max(30).parse(req.body.fields);
+    const category = one(db, 'SELECT * FROM categories WHERE id=?', categoryId);
+    if (!category) fail(404, 'Reporting category not found.');
+    if (new Set(fields.map(f => f.id)).size !== fields.length) fail(400, 'Custom field IDs must be unique.');
+    const builtinFields = req.body.builtin_fields === undefined ? undefined : z.array(z.object({ id: z.string().regex(/^[A-Za-z0-9_.-]{1,80}$/), label: z.string().trim().min(1).max(80), visible: z.boolean() }).strict()).max(50).parse(req.body.builtin_fields);
+    const before = JSON.parse(category.custom_fields || '[]');
+    exec(db, 'UPDATE categories SET custom_fields=? WHERE id=?', JSON.stringify(fields), categoryId);
+    if (builtinFields) exec(db, 'UPDATE categories SET field_overrides=? WHERE id=?', JSON.stringify(Object.fromEntries(builtinFields.map(field => [field.id, { label: field.label, visible: field.visible }]))), categoryId);
+    audit(db, req.user.id, 'categories.fields_updated', 'category', categoryId, { fields: before, builtin_fields: JSON.parse(category.field_overrides || '{}') }, { fields, builtin_fields: builtinFields ? Object.fromEntries(builtinFields.map(field => [field.id, { label: field.label, visible: field.visible }])) : JSON.parse(category.field_overrides || '{}') });
+    res.json({ ok: true });
+  });
   // Historical targets remain available for existing report calculations.
   for (const path of ['/api/kpis', '/api/kpis/:id/status', '/api/assignments', '/api/assignments/:id/end', '/api/scoring']) {
     app.post(path, (req, _res) => {
@@ -166,18 +201,52 @@ export function registerReportingRoutes(app: ClientRouter, db: DB) {
       fail(403, 'Setting employee targets, KPIs, and scoring models is disabled.');
     });
   }
+  app.get('/api/job-applications', (req,res)=>{
+    if(!canUseJobPage(db,req.user)) fail(403,'An assigned Upwork or Fiverr category is required.');
+    const {start,end}=range(req);res.json({rows:visibleJobs(db,req.user,start,end)});
+  });
+  app.post('/api/job-applications/:key', (req,res)=>{
+    if(!canUseJobPage(db,req.user)) fail(403,'An assigned Upwork or Fiverr category is required.');
+    const job=visibleJobs(db,req.user,'0001-01-01','9999-12-31').find(j=>j.key===req.params.key);
+    if(!job) fail(404,'Job application not found.');
+    const input=jobFollowupInput.parse(req.body),before=followupValues(job);
+    if(!allowedActivityStatus(job.platform,input.values.status)) fail(400,'Choose a status supported by this platform.');
+    if(req.user.access==='admin'&&Object.keys(before).some(k=>k!=='boost_refund'&&before[k as keyof typeof before]!==input.values[k as keyof typeof before]))fail(403,'Administrators can change only the refund state here.');
+    if(job.boost===null||job.boost===0) {if(input.values.boost_refund!==before.boost_refund)fail(400,'Only a boosted job can have a boost refund state.');}
+    transaction(db,()=>{
+      const old=one(db,'SELECT * FROM job_followups WHERE id=?',job.key);
+      if((old?.version||0)!==input.version)fail(409,'This bid changed. Refresh before saving.');
+      exec(db,'INSERT INTO job_followups(id,owner,version,values_json,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET version=excluded.version,values_json=excluded.values_json,updated_at=excluded.updated_at',job.key,job.user_id,input.version+1,JSON.stringify(input.values),now());
+      audit(db,req.user.id,'job.followup_updated','job',job.key,before,input.values);
+    });
+    res.json({ok:true});
+  });
+  app.get('/api/admin/job-applications', (req, res) => {
+    admin(req);
+    const { start, end } = range(req);
+    res.json({ rows: jobApplications(db, start, end) });
+  });
   app.get('/api/reports', (req, res) => {
     const {
       start,
       end
     } = range(req);
-    const uid = req.query.user ? scope(req, req.query.user) : req.user.access === 'admin' ? null : req.user.id;
-    const rows = all(db, 'SELECT r.*,u.name,u.employee_code,j.name AS role_name FROM reports r JOIN users u ON u.id=r.user_id JOIN roles j ON j.id=u.role_id WHERE r.date BETWEEN ? AND ?' + (uid ? ' AND r.user_id=?' : '') + ' ORDER BY r.date DESC,r.id DESC', start, end, ...(uid ? [uid] : [])).filter(r => (!req.query.status || r.status === req.query.status || req.query.status === 'late' && reportingStatus(db, getUser(r.user_id), r.date) === 'late') && (!req.query.role || String(getUser(r.user_id).role_id) === req.query.role) && (!req.query.category || one(db, 'SELECT id FROM activities WHERE report_id=? AND category_id=?', r.id, id.parse(req.query.category))));
+    const userIds = queryValues(req.query.user).map(value => scope(req, value));
+    const statuses = queryValues(req.query.status);
+    const roles = queryValues(req.query.role).map(value => String(id.parse(value)));
+    const categories = queryValues(req.query.category).map(value => id.parse(value));
+    const matchesSubmission = (report: Row) => {
+      if (req.query.submitted !== '1') return true;
+      const employee = getUser(report.user_id);
+      return report.status !== 'draft' && employee.access === 'employee' && (userIds.length > 0 || employee.active === 1);
+    };
+    const rows = all(db, 'SELECT r.*,u.name,u.employee_code,j.name AS role_name FROM reports r JOIN users u ON u.id=r.user_id JOIN roles j ON j.id=u.role_id WHERE r.date BETWEEN ? AND ?' + (userIds.length ? ` AND r.user_id IN (${userIds.map(() => '?').join(',')})` : req.user.access !== 'admin' ? ' AND r.user_id=?' : '') + ' ORDER BY r.date DESC,r.id DESC', start, end, ...(userIds.length ? userIds : req.user.access !== 'admin' ? [req.user.id] : [])).filter(r => matchesSubmission(r) && (!statuses.length || statuses.includes(r.status) || statuses.includes('late') && reportingStatus(db, getUser(r.user_id), r.date) === 'late') && (!roles.length || roles.includes(String(getUser(r.user_id).role_id))) && (!categories.length || categories.some(category => one(db, 'SELECT id FROM activities WHERE report_id=? AND category_id=?', r.id, category))));
     const page = z.coerce.number().int().min(1).parse(req.query.page || 1);
     res.json({
       rows: rows.slice((page - 1) * 20, page * 20).map(r => ({
         ...r,
-        timeliness: reportingStatus(db, getUser(r.user_id), r.date)
+        timeliness: reportingStatus(db, getUser(r.user_id), r.date),
+        categories: all(db, 'SELECT DISTINCT c.id,c.name FROM categories c JOIN activities a ON a.category_id=c.id WHERE a.report_id=? ORDER BY c.name', r.id)
       })),
       total: rows.length,
       page
@@ -187,6 +256,7 @@ export function registerReportingRoutes(app: ClientRouter, db: DB) {
     const r = getReport(req, req.params.id);
     res.json({
       ...r,
+      categories: all(db, 'SELECT DISTINCT c.id,c.name FROM categories c JOIN activities a ON a.category_id=c.id WHERE a.report_id=? ORDER BY c.name', r.id),
       activities: activitiesFor(r.id),
       files: fileMetadata(r.id),
       feedback: all(db, 'SELECT f.*,u.name AS actor FROM feedback f JOIN users u ON u.id=f.actor_id WHERE report_id=? ORDER BY f.id DESC', r.id),
@@ -220,7 +290,7 @@ export function registerReportingRoutes(app: ClientRouter, db: DB) {
     const user = req.user;
     const today = localToday(user.timezone);
     if (b.date > today || !isWorking(db, user, b.date)) fail(400, 'Choose a scheduled working date on or before today.');
-    if (b.submit && (!b.activities.length || !b.achievements.trim() || !b.next_plan.trim())) fail(400, 'Submission needs an activity, achievements, and a next-day plan.');
+    if (b.submit && !b.activities.length) fail(400, 'Submission needs at least one activity.');
     if (b.activities.reduce((s, a) => s + a.minutes, 0) > 1440) fail(400, 'Total time cannot exceed 24 hours.');
     const assigned = all(db, 'SELECT a.*,k.unit,k.category_id FROM assignments a JOIN kpis k ON k.id=a.kpi_id WHERE a.user_id=? AND a.start_date<=? AND (a.end_date IS NULL OR a.end_date>=?)', user.id, b.date, b.date);
     const seen = new Set<number>();
@@ -237,22 +307,43 @@ export function registerReportingRoutes(app: ClientRouter, db: DB) {
       let r = one(db, 'SELECT * FROM reports WHERE user_id=? AND date=?', user.id, b.date);
       if (r && r.version !== b.version) fail(409, 'This report changed. Reopen it before saving.');
       if (!r && b.version !== 0) fail(409, 'Report version is invalid.');
+      if (r && reportEditExpired(r as { status: string })) fail(409, 'The edit window has expired. Reports can only be edited through the day after their first submission (Asia/Karachi).');
       if (r && !canChangeReport(r as { status: string })) fail(409, 'This report is locked. Open its one-time edit before making changes.');
       const before = r ? {
         ...r,
         activities: activitiesFor(r.id),
         files: fileMetadata(r.id)
       } : null;
-      const status = b.submit ? r?.status === 'correction_requested' ? 'corrected' : 'submitted' : r?.status === 'correction_requested' ? 'correction_requested' : 'draft';
+      const status = b.submit ? 'submitted' : r?.status === 'correction_requested' ? 'correction_requested' : 'draft';
       const stamp = now();
-      const values = [b.achievements, b.blockers, b.missed_reason, b.lessons, b.suggestions, b.next_plan, b.assistance];
+      // Preserve saved reflection text when newer clients omit the removed form.
+      const values = (['achievements','blockers','missed_reason','lessons','suggestions','next_plan','assistance'] as const).map(key=>b[key]??r?.[key]??'');
       if (!r) {
         const n = exec(db, 'INSERT INTO reports(user_id,date,status,achievements,blockers,missed_reason,lessons,suggestions,next_plan,assistance,created_at,updated_at,submitted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)', user.id, b.date, status, ...values, stamp, stamp, b.submit ? stamp : null);
         r = one(db, 'SELECT * FROM reports WHERE id=?', Number(n.lastInsertRowid))!;
       } else exec(db, 'UPDATE reports SET status=?,achievements=?,blockers=?,missed_reason=?,lessons=?,suggestions=?,next_plan=?,assistance=?,updated_at=?,submitted_at=?,version=version+1 WHERE id=?', status, ...values, stamp, b.submit ? stamp : r.submitted_at, r.id);
       exec(db, 'DELETE FROM activities WHERE report_id=?', r.id);
-      for (const a of b.activities) {
-        const inserted = exec(db, 'INSERT INTO activities(report_id,category_id,assignment_id,title,description,actual,unit,outcome,status,minutes,evidence,notes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)', r.id, a.category_id, a.assignment_id, a.title, a.description, a.actual, a.unit, a.outcome, a.status, a.minutes, '', a.notes);
+      const jobKeys=new Set<string>();
+      for (const [activityIndex,a] of b.activities.entries()) {
+        const jobKey=a.job_key||before?.activities[activityIndex]?.job_key||crypto.randomUUID();
+        if(jobKeys.has(jobKey))fail(400,'Each job entry needs its own identity.');
+        jobKeys.add(jobKey);
+        const category = one(db, 'SELECT * FROM categories WHERE id=?', a.category_id);
+        // Preserve historical references from the retired account integration.
+        const accountId=before?.activities.find((old:Row)=>old.job_key===jobKey)?.upwork_account_id||'';
+        if (!category || !allowedActivityStatus(category.name, a.status)) fail(400, 'Choose a status supported by this activity category, or use Custom message.');
+        const customFields = JSON.parse(category.custom_fields || '[]');
+        let customValues: Record<string, unknown>;
+        try { customValues = JSON.parse(a.custom_values || '{}'); } catch { fail(400, 'Custom category field data is invalid.'); }
+        const previousValues = JSON.parse(before?.activities.find((old: Row) => old.job_key === jobKey)?.custom_values || '{}');
+        if (!customValues || typeof customValues !== 'object' || Array.isArray(customValues) || Object.keys(customValues).some(key => !customFields.some((field: Row) => field.id === key) && (previousValues[key] === undefined || previousValues[key] !== customValues[key]))) fail(400, 'This activity contains fields that are not configured for its category.');
+        for (const field of customFields) {
+          const value = customValues[field.id];
+          if (field.type === 'file' && value && (typeof value !== 'string' || !one(db, 'SELECT id FROM report_files WHERE id=? AND report_id=?', value, r.id))) fail(400, 'Choose a file uploaded to this report for ' + field.label + '.');
+          if (field.type !== 'file' && value !== undefined && typeof value !== 'string') fail(400, 'Custom field values must be text.');
+          if (field.type === 'link' && value && !/^https?:\/\//i.test(value as string)) fail(400, 'Use an HTTP(S) link for ' + field.label + '.');
+        }
+        const inserted = exec(db, 'INSERT INTO activities(report_id,category_id,assignment_id,title,description,actual,unit,outcome,status,minutes,evidence,notes,status_message,upwork_details,job_key,upwork_account_id,custom_values) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', r.id, a.category_id, a.assignment_id, a.title, a.description, a.actual, a.unit, a.outcome, a.status, a.minutes, '', a.notes, a.status_message, a.upwork_details, jobKey, accountId, JSON.stringify(customValues));
         const activityId = Number(inserted.lastInsertRowid);
         for (const url of a.links.length ? a.links : a.evidence ? [a.evidence] : []) exec(db, 'INSERT INTO activity_links(activity_id,url,created_at) VALUES(?,?,?)', activityId, url, stamp);
       }
@@ -275,6 +366,7 @@ export function registerReportingRoutes(app: ClientRouter, db: DB) {
     const result = transaction(db, () => {
       const current = one(db, 'SELECT * FROM reports WHERE id=?', report.id)!;
       if (current.version !== b.version) fail(409, 'This report changed. Reopen it before editing.');
+      if (reportEditExpired(current as { status: string })) fail(409, 'The edit window has expired. Reports can only be edited through the day after their first submission (Asia/Karachi).');
       if (!canStartReportEdit(current as { status: string })) fail(409, 'The one-time edit has already been used or this report is still a draft.');
       exec(db, 'UPDATE reports SET status=?,employee_edit_count=1,employee_edit_open=1,version=version+1,updated_at=? WHERE id=?', 'correction_requested', now(), report.id);
       const after: Row = { ...one(db, 'SELECT * FROM reports WHERE id=?', report.id), activities: activitiesFor(report.id), files: fileMetadata(report.id) };
@@ -292,17 +384,20 @@ export function registerReportingRoutes(app: ClientRouter, db: DB) {
     } = range(req);
     const clauses = ['r.date BETWEEN ? AND ?'],
       params: unknown[] = [start, end];
-    if (req.query.user) {
-      clauses.push('r.user_id=?');
-      params.push(scope(req, req.query.user));
+    const userIds = queryValues(req.query.user).map(value => scope(req, value));
+    const roleIds = queryValues(req.query.role).map(value => id.parse(value));
+    const categoryIds = queryValues(req.query.category).map(value => id.parse(value));
+    if (userIds.length) {
+      clauses.push(`r.user_id IN (${userIds.map(() => '?').join(',')})`);
+      params.push(...userIds);
     }
-    if (req.query.role) {
-      clauses.push('u.role_id=?');
-      params.push(id.parse(req.query.role));
+    if (roleIds.length) {
+      clauses.push(`u.role_id IN (${roleIds.map(() => '?').join(',')})`);
+      params.push(...roleIds);
     }
-    if (req.query.category) {
-      clauses.push('EXISTS(SELECT 1 FROM activities a WHERE a.report_id=r.id AND a.category_id=?)');
-      params.push(id.parse(req.query.category));
+    if (categoryIds.length) {
+      clauses.push(`EXISTS(SELECT 1 FROM activities a WHERE a.report_id=r.id AND a.category_id IN (${categoryIds.map(() => '?').join(',')}))`);
+      params.push(...categoryIds);
     }
     const files = all(db, "SELECT f.id,f.report_id,f.original_name,f.extension,f.byte_size,f.sheet_name,f.row_count,f.columns_json,f.created_at,u.id AS user_id,u.name AS user_name,u.employee_code,u.role_id,r.date FROM report_files f JOIN reports r ON r.id=f.report_id JOIN users u ON u.id=r.user_id WHERE r.status IN ('submitted','corrected','approved') AND " + clauses.join(' AND ') + ' ORDER BY r.date DESC,f.created_at DESC', ...(params as any[])).map(f => ({
       ...f,
@@ -355,6 +450,7 @@ export function registerReportingRoutes(app: ClientRouter, db: DB) {
     }).parse(req.body);
     if (r.status === 'draft' || r.status === 'correction_requested' && b.action === 'approve') fail(409, 'Review requires a submitted or corrected report.');
     if (b.action === 'request_correction' && r.employee_edit_count === 1 && r.employee_edit_open !== 1) fail(409, 'This report has already used its one-time edit. You can still comment or approve.');
+    if (b.action === 'request_correction' && reportEditExpired(r as { status: string })) fail(409, 'The employee edit window has expired. You can still comment or approve.');
     transaction(db, () => {
       exec(db, 'INSERT INTO feedback(report_id,user_id,actor_id,comment,improvement_plan,quality,learning,created_at) VALUES(?,?,?,?,?,?,?,?)', r.id, r.user_id, req.user.id, b.comment, b.improvement_plan, b.quality, b.learning, now());
       if (b.action !== 'comment') {
@@ -378,12 +474,14 @@ export function registerReportingRoutes(app: ClientRouter, db: DB) {
       start,
       end
     } = range(req);
-    const uid = req.query.user ? scope(req, req.query.user) : null;
-    const users = (req.user.access === 'admin' ? all(db, 'SELECT u.*,r.name AS role_name FROM users u JOIN roles r ON r.id=u.role_id WHERE ' + (uid ? 'u.id=?' : 'u.active=1'), ...(uid ? [uid] : [])) : [getUser(req.user.id)]).filter(u => !isRecoveryAdministrator(u) && (!req.query.role || String(u.role_id) === req.query.role));
-    const category = req.query.category ? id.parse(req.query.category) : undefined;
-    const status = req.query.status ? String(req.query.status) : undefined;
-    const results = users.map(u => {
-      const s = summary(db, u, start, end, new Date(), category, status, !!uid || req.user.access !== 'admin');
+    const userIds = queryValues(req.query.user).map(value => scope(req, value));
+    const roleIds = queryValues(req.query.role).map(value => String(id.parse(value)));
+    const category = queryValues(req.query.category).map(value => id.parse(value));
+    const status = queryValues(req.query.status);
+    const users = (req.user.access === 'admin' ? all(db, 'SELECT u.*,r.name AS role_name FROM users u JOIN roles r ON r.id=u.role_id WHERE ' + (userIds.length ? `u.id IN (${userIds.map(() => '?').join(',')})` : 'u.active=1'), ...(userIds.length ? userIds : [])) : [getUser(req.user.id)]).filter(u => !isRecoveryAdministrator(u) && (!roleIds.length || roleIds.includes(String(u.role_id))));
+    const reportingUsers = users.filter(u => u.access === 'employee');
+    const results = reportingUsers.map(u => {
+      const s = summary(db, u, start, end, new Date(), category, status, userIds.length > 0 || req.user.access !== 'admin');
       const p = summary(db, u, s.previousPeriod.start, s.previousPeriod.end, new Date(), category, status);
       return {
         ...s,
@@ -402,7 +500,7 @@ export function registerReportingRoutes(app: ClientRouter, db: DB) {
       start,
       end,
       results,
-      activeEmployees: users.filter(u => u.active).length,
+      activeEmployees: reportingUsers.filter(u => u.active).length,
       comparability: 'Scores use each employee’s assigned model. Compare within the same role and scoring configuration; unrelated output quantities are kept separate.'
     });
   });

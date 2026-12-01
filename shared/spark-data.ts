@@ -23,7 +23,8 @@ export function captureReport(db: ReadDB, report: Row, ownerUid: string, revisio
   return {
     revision, owner: report.user_id, ownerUid, report,
     activities: all(db, 'SELECT * FROM activities WHERE report_id=? ORDER BY id', report.id).map(a => ({
-      ...Object.fromEntries(Object.entries(a).filter(([key]) => key !== 'id')),
+      // Keep empty optional fields absent so legacy locked reports stay unchanged.
+      ...Object.fromEntries(Object.entries(a).filter(([key, value]) => key !== 'id' && (!['status_message', 'upwork_details', 'job_key', 'upwork_account_id', 'custom_values'].includes(key) || value !== '' && !(key === 'custom_values' && value === '{}')))),
       links: all(db, 'SELECT url FROM activity_links WHERE activity_id=? ORDER BY id', a.id).map(l => l.url)
     })),
     files: Object.fromEntries(all(db, 'SELECT * FROM report_files WHERE report_id=? ORDER BY id', report.id).map(f => [f.id, f])),
@@ -31,7 +32,7 @@ export function captureReport(db: ReadDB, report: Row, ownerUid: string, revisio
   };
 }
 export function sameData(a: unknown, b: unknown): boolean {
-  const stable = (v: any): any => Array.isArray(v) ? v.map(stable) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).filter(k => !['revision', 'changedAt', 'actorUid', 'createdAt', 'firstSubmittedAt', 'submittedAt', 'created_at', 'updated_at', 'submitted_at', 'first_submitted_at'].includes(k)).sort().map(k => [k, stable(v[k])])) : v;
+  const stable = (v: any): any => Array.isArray(v) ? v.map(stable) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).filter(k => !['revision', 'changedAt', 'actorUid', 'createdAt', 'firstSubmittedAt', 'submittedAt', 'created_at', 'updated_at', 'submitted_at', 'first_submitted_at'].includes(k) && !(k === 'custom_fields' && v[k] === '[]') && !(k === 'field_overrides' && v[k] === '{}')).sort().map(k => [k, stable(v[k])])) : v;
   return JSON.stringify(stable(a)) === JSON.stringify(stable(b));
 }
 export function checkDocumentSize(value: unknown) {

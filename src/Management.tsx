@@ -3,6 +3,7 @@ import { Plus, Users, Target, Pencil, ShieldCheck, Trash2 } from 'lucide-react';
 import { api, firebaseMode, localDate, number, type Row } from './api';
 import { PasswordForm } from './Passwords';
 import { Field, Badge, Empty } from './components';
+import { FilterSelect } from './FilterSelect';
 type Props = {
   data: Row;
   refresh: () => Promise<void>;
@@ -165,7 +166,7 @@ export function Targets({
     weight: 1,
     minimum_quality: ''
   });
-  const [filter, setFilter] = useState('');
+  const [filter, setFilter] = useState<string[]>([]);
   const tomorrow = () => {
     const d = new Date(localDate(data.settings.timezone) + 'T12:00:00Z');
     d.setUTCDate(d.getUTCDate() + 1);
@@ -240,10 +241,10 @@ export function Targets({
             })} /></Field><Field label="KPI weight within component"><input required type="number" min="0.01" max="100" step="any" value={assignment.weight} onChange={e => setAssignment({
               ...assignment,
               weight: e.target.value
-            })} /></Field><Field label="Minimum reviewed quality % (optional)"><input type="number" min="0" max="100" value={assignment.minimum_quality} onChange={e => setAssignment({
+              })} /></Field><Field label="Minimum reviewed quality % (optional)"><input type="number" min="0" max="100" value={assignment.minimum_quality} onChange={e => setAssignment({
               ...assignment,
               minimum_quality: e.target.value
-            })} /></Field></div><button className="primary">Assign target</button></form><section className="panel"><div className="panel-heading"><h2>Target history</h2><select aria-label="Filter targets by employee" value={filter} onChange={e => setFilter(e.target.value)}><option value="">All employees</option>{data.users.map((u: Row) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></div>{data.assignments.length ? <div className="table-scroll"><table><thead><tr><th>Employee / metric</th><th>Target / frequency</th><th>Effective dates</th><th>Weight</th><th>Action</th></tr></thead><tbody>{data.assignments.filter((a: Row) => !filter || String(a.user_id) === filter).map((a: Row) => <tr key={a.id}><td><strong>{data.users.find((u: Row) => u.id === a.user_id)?.name}</strong><small>{data.kpis.find((k: Row) => k.id === a.kpi_id)?.name}</small></td><td>{number(a.target)} {data.kpis.find((k: Row) => k.id === a.kpi_id)?.unit}<small>{a.frequency}</small></td><td>{a.start_date}<small>to {a.end_date || 'ongoing'}</small></td><td>{a.weight}</td><td>{(!a.end_date || a.end_date >= localDate(data.settings.timezone)) && <button className="text-button" onClick={() => {
+            })} /></Field></div><button className="primary">Assign target</button></form><section className="panel"><div className="panel-heading"><h2>Target history</h2><FilterSelect label="Employee" allLabel="All employees" value={filter} options={data.users.map((u: Row) => ({value:String(u.id),label:u.name}))} onChange={setFilter}/></div>{data.assignments.length ? <div className="table-scroll"><table><thead><tr><th>Employee / metric</th><th>Target / frequency</th><th>Effective dates</th><th>Weight</th><th>Action</th></tr></thead><tbody>{data.assignments.filter((a: Row) => !filter.length || filter.includes(String(a.user_id))).map((a: Row) => <tr key={a.id}><td><strong>{data.users.find((u: Row) => u.id === a.user_id)?.name}</strong><small>{data.kpis.find((k: Row) => k.id === a.kpi_id)?.name}</small></td><td>{number(a.target)} {data.kpis.find((k: Row) => k.id === a.kpi_id)?.unit}<small>{a.frequency}</small></td><td>{a.start_date}<small>to {a.end_date || 'ongoing'}</small></td><td>{a.weight}</td><td>{(!a.end_date || a.end_date >= localDate(data.settings.timezone)) && <button className="text-button" onClick={() => {
                     const end = prompt('End this target on which date? (YYYY-MM-DD)', localDate(data.settings.timezone));
                     if (end) void submit('/assignments/' + a.id + '/end', {
                       end_date: end

@@ -1,0 +1,16 @@
+.overview-report-days { max-height: 440px; overflow: auto; padding: 2px 3px 4px; }
+.metric-link { display: block; width: 100%; text-align: left; color: inherit; font-weight: 400; }
+.metric-link:hover { border-color: var(--green); background: #f3f8fb; }
+.overview-report-day + .overview-report-day { margin-top: 16px; }
+.overview-report-day h3 { font-size: 16px; margin-bottom: 8px; color: var(--muted); }
+.overview-report-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.overview-report-card { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: inherit; text-decoration: none; }
+.overview-report-card:hover { border-color: var(--green); background: #f3f8fb; }
+.overview-report-card-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; width: 100%; }
+.overview-report-card-heading strong { overflow-wrap: anywhere; }
+.overview-report-card-heading svg { flex-shrink: 0; color: var(--green); }
+.overview-report-card small { color: var(--muted); font-size: 14px; }
+@media (max-width: 1100px) { .overview-report-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .overview-report-cards { grid-template-columns: minmax(0, 1fr); } }
+
+.outcome-summary-link{display:block;color:inherit;text-decoration:none;height:100%;border-radius:4px}.outcome-summary-link:hover .panel-heading h2{color:var(--green)}.outcome-summary-link .panel-heading p{font-size:14px}

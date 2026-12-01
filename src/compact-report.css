@@ -1,0 +1,40 @@
+.report-form-fields > .panel { padding: 18px; margin-bottom: 14px; }
+.report-form-fields .panel > h2 { margin-bottom: 10px; }
+.report-form-fields .panel-heading { margin-bottom: 12px; }
+.report-form-fields .field { gap: 5px; margin-bottom: 10px; }
+.report-form-fields .field > span { font-size: 15px; }
+.report-form-fields input,
+.report-form-fields select,
+.report-form-fields textarea { font-size: 16px; }
+.report-form-fields input,
+.report-form-fields select { min-height: 44px; padding: 9px 10px; }
+.report-form-fields textarea { min-height: 68px; }
+.report-form-fields .activity { margin: 12px 0; padding: 14px; }
+.report-form-fields .target-chips { margin: 8px 0 12px; }
+.report-form-fields .upload-drop { padding: 12px; }
+.report-form-fields .muted { line-height: 1.45; }
+.report-form-fields .sticky-actions { margin-bottom: 14px; }
+.report-form-fields .activity { padding: 0; overflow: hidden; }
+.report-form-fields .activity > summary { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; list-style: none; padding: 12px 16px; color: var(--deep); }
+.report-form-fields .activity > summary::-webkit-details-marker { display: none; }
+.report-form-fields .activity > summary > span { color: var(--muted); font-size: 14px; }
+.report-form-fields .activity > summary > strong { font-size: 16px; }
+.report-form-fields .activity > summary > small { color: var(--muted); font-size: 14px; }
+.report-form-fields .activity > fieldset { border: 0; border-top: 1px solid var(--line); padding: 14px; }
+.activity-category-picker { margin: 0 0 14px; }
+.activity-category-label { display: block; margin-bottom: 7px; color: var(--muted); font-size: 14px; }
+.activity-category-options { display: flex; align-items: center; gap: 8px; max-width: 100%; overflow-x: auto; padding: 2px 2px 6px; overscroll-behavior-x: contain; }
+.activity-category-options button { flex: 0 0 auto; min-height: 42px; border-radius: 999px; padding: 8px 14px; font-size: 15px; white-space: nowrap; }
+.activity-category-options button.selected { color: var(--deep); background: #e8f3f9; border-color: #c5e0ee; }
+.activity-category-picker > .field { max-width: 440px; }
+@media (max-width: 800px) {
+  .report-form-fields > .panel { padding: 14px; margin-bottom: 10px; }
+  .report-form-fields .form-grid,
+  .report-form-fields .form-grid.three { gap: 0 12px; }
+  .report-form-fields .field { margin-bottom: 9px; }
+  .report-form-fields .activity { padding: 12px; }
+  .report-form-fields .activity { padding: 0; }
+  .report-form-fields .activity > fieldset { padding: 12px; }
+  .activity-category-options button { min-height: 44px; }
+  .form-actions.sticky-actions { position: sticky; bottom: 0; margin: 0 -16px; padding: 10px 16px; border-radius: 0; background: rgba(255,255,255,.97); }
+}

@@ -1,0 +1,7 @@
+import { ArrowLeft, Download, Paperclip, Reply } from 'lucide-react';
+import { mailFileSize } from './mail-utils';
+import type { MailItem } from './useMailboxNotifications';
+export type OpenMail = MailItem & { replyTo?: string; attachments?: { id: number; filename: string; size: number }[] };
+export default function MailMessageView({ mail, folder, busy, onBack, onReply, onDownload }: { mail: OpenMail; folder: string; busy: boolean; onBack: () => void; onReply: () => void; onDownload: (id: number, filename: string) => void }) {
+  return <article className="mail-open"><div className="mail-open-actions"><button type="button" className="text-button" onClick={onBack}><ArrowLeft size={16} />Back to {folder}</button>{folder === 'inbox' && <button type="button" className="primary" disabled={busy || !mail.replyTo} onClick={onReply}><Reply size={16} />Reply</button>}</div><h2>{mail.subject || '(No subject)'}</h2><p className="mail-meta"><b>{mail.from}</b><span>{mail.date ? new Date(mail.date).toLocaleString() : ''}</span></p><div className="mail-body">{mail.preview}</div>{!!mail.attachments?.length && <section className="mail-received-attachments"><h3><Paperclip size={17} />Attachments</h3><ul className="mail-attachments">{mail.attachments.map(file => <li key={file.id}><span>{file.filename}<small>{mailFileSize(file.size)}</small></span><button type="button" className="secondary" disabled={busy} onClick={() => onDownload(file.id, file.filename)} aria-label={`Download ${file.filename}`}><Download size={16} />Download</button></li>)}</ul></section>}</article>;
+}
